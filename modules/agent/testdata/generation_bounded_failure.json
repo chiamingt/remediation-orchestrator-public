@@ -2,37 +2,37 @@
     "events": [
         {
             "eventId": "1",
-            "eventTime": "2026-12-08T00:49:01.747949Z",
+            "eventTime": "2026-12-08T22:14:38.694863Z",
             "eventType": "EVENT_TYPE_WORKFLOW_EXECUTION_STARTED",
-            "taskId": "1048827",
+            "taskId": "1069925",
             "workflowExecutionStartedEventAttributes": {
                 "workflowType": {
                     "name": "generation-replay"
                 },
                 "taskQueue": {
-                    "name": "generation-replay-bounded_failure",
+                    "name": "generation-fixture",
                     "kind": "TASK_QUEUE_KIND_NORMAL"
                 },
                 "workflowExecutionTimeout": "0s",
                 "workflowRunTimeout": "0s",
                 "workflowTaskTimeout": "10s",
-                "originalExecutionRunId": "01a25320-1733-7e7b-9e57-8bd1775efd62",
+                "originalExecutionRunId": "01a257b9-1b66-7d27-bd08-c6faa68b7618",
                 "identity": "generation-fixture-client",
-                "firstExecutionRunId": "01a25320-1733-7e7b-9e57-8bd1775efd62",
+                "firstExecutionRunId": "01a257b9-1b66-7d27-bd08-c6faa68b7618",
                 "attempt": 1,
                 "firstWorkflowTaskBackoff": "0s",
                 "header": {},
-                "workflowId": "8c881d7a-ca36-4088-9f36-218883fe470b"
+                "workflowId": "generation-single-response-failure"
             }
         },
         {
             "eventId": "2",
-            "eventTime": "2026-12-08T00:49:01.747975Z",
+            "eventTime": "2026-12-08T22:14:38.694903Z",
             "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
-            "taskId": "1048828",
+            "taskId": "1069926",
             "workflowTaskScheduledEventAttributes": {
                 "taskQueue": {
-                    "name": "generation-replay-bounded_failure",
+                    "name": "generation-fixture",
                     "kind": "TASK_QUEUE_KIND_NORMAL"
                 },
                 "startToCloseTimeout": "10s",
@@ -41,33 +41,33 @@
         },
         {
             "eventId": "3",
-            "eventTime": "2026-12-08T00:49:01.750184Z",
+            "eventTime": "2026-12-08T22:14:38.702979Z",
             "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
-            "taskId": "1048833",
+            "taskId": "1069931",
             "workflowTaskStartedEventAttributes": {
                 "scheduledEventId": "2",
                 "identity": "generation-fixture-worker",
-                "requestId": "619442e6-91b4-494e-88f8-ae949049ddc3",
-                "historySizeBytes": "319",
+                "requestId": "14065615-da10-4daa-9578-c05d7a51252d",
+                "historySizeBytes": "287",
                 "workerVersion": {
-                    "buildId": "1720ad9149d27f569c04656135183009"
+                    "buildId": "d5d7d651230b6e3956ffc6be0671b077"
                 }
             }
         },
         {
             "eventId": "4",
-            "eventTime": "2026-12-08T00:49:01.752235Z",
+            "eventTime": "2026-12-08T22:14:38.709252Z",
             "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
-            "taskId": "1048837",
+            "taskId": "1069935",
             "workflowTaskCompletedEventAttributes": {
                 "scheduledEventId": "2",
                 "startedEventId": "3",
                 "identity": "generation-fixture-worker",
                 "workerVersion": {
-                    "buildId": "1720ad9149d27f569c04656135183009"
+                    "buildId": "d5d7d651230b6e3956ffc6be0671b077"
                 },
                 "sdkMetadata": {
-                    "langUsedFlags": [1, 3],
+                    "langUsedFlags": [3, 1],
                     "sdkName": "temporal-go",
                     "sdkVersion": "1.50.0"
                 },
@@ -76,9 +76,9 @@
         },
         {
             "eventId": "5",
-            "eventTime": "2026-12-08T00:49:01.752261Z",
+            "eventTime": "2026-12-08T22:14:38.709276Z",
             "eventType": "EVENT_TYPE_MARKER_RECORDED",
-            "taskId": "1048838",
+            "taskId": "1069936",
             "markerRecordedEventAttributes": {
                 "markerName": "Version",
                 "details": {
@@ -108,9 +108,9 @@
         },
         {
             "eventId": "6",
-            "eventTime": "2026-12-08T00:49:01.752407Z",
+            "eventTime": "2026-12-08T22:14:38.709464Z",
             "eventType": "EVENT_TYPE_UPSERT_WORKFLOW_SEARCH_ATTRIBUTES",
-            "taskId": "1048839",
+            "taskId": "1069937",
             "upsertWorkflowSearchAttributesEventAttributes": {
                 "workflowTaskCompletedEventId": "4",
                 "searchAttributes": {
@@ -128,16 +128,16 @@
         },
         {
             "eventId": "7",
-            "eventTime": "2026-12-08T00:49:01.752420Z",
+            "eventTime": "2026-12-08T22:14:38.709478Z",
             "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
-            "taskId": "1048840",
+            "taskId": "1069938",
             "activityTaskScheduledEventAttributes": {
                 "activityId": "7",
                 "activityType": {
                     "name": "agent/generate_code"
                 },
                 "taskQueue": {
-                    "name": "generation-replay-bounded_failure",
+                    "name": "generation-fixture",
                     "kind": "TASK_QUEUE_KIND_NORMAL"
                 },
                 "header": {},
@@ -167,27 +167,27 @@
         },
         {
             "eventId": "8",
-            "eventTime": "2026-12-08T00:49:01.753216Z",
+            "eventTime": "2026-12-08T22:14:38.711591Z",
             "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
-            "taskId": "1048847",
+            "taskId": "1069945",
             "activityTaskStartedEventAttributes": {
                 "scheduledEventId": "7",
                 "identity": "generation-fixture-worker",
-                "requestId": "c303e6ef-e347-40d0-a303-1e5a88ba95cf",
+                "requestId": "52c6c9a3-93f5-44d6-aac4-5b3f10c099f7",
                 "attempt": 1,
                 "workerVersion": {
-                    "buildId": "1720ad9149d27f569c04656135183009"
+                    "buildId": "d5d7d651230b6e3956ffc6be0671b077"
                 }
             }
         },
         {
             "eventId": "9",
-            "eventTime": "2026-12-08T00:49:01.754929Z",
+            "eventTime": "2026-12-08T22:14:38.717390Z",
             "eventType": "EVENT_TYPE_ACTIVITY_TASK_FAILED",
-            "taskId": "1048848",
+            "taskId": "1069946",
             "activityTaskFailedEventAttributes": {
                 "failure": {
-                    "message": "no starlark code block found in LLM response",
+                    "message": "no non-empty starlark code block found in LLM response",
                     "source": "GoSDK",
                     "applicationFailureInfo": {
                         "type": "StarlarkResponseFormatError",
@@ -202,14 +202,14 @@
         },
         {
             "eventId": "10",
-            "eventTime": "2026-12-08T00:49:01.754933Z",
+            "eventTime": "2026-12-08T22:14:38.717395Z",
             "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
-            "taskId": "1048849",
+            "taskId": "1069947",
             "workflowTaskScheduledEventAttributes": {
                 "taskQueue": {
-                    "name": "H4C2MQ1HY6:20a12cc1-75be-4206-a746-b9d16fe6c812",
+                    "name": "H4C2MQ1HY6:104d6093-af77-4fd4-bb24-1981b048256e",
                     "kind": "TASK_QUEUE_KIND_STICKY",
-                    "normalName": "generation-replay-bounded_failure"
+                    "normalName": "generation-fixture"
                 },
                 "startToCloseTimeout": "10s",
                 "attempt": 1
@@ -217,30 +217,30 @@
         },
         {
             "eventId": "11",
-            "eventTime": "2026-12-08T00:49:01.755673Z",
+            "eventTime": "2026-12-08T22:14:38.719234Z",
             "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
-            "taskId": "1048853",
+            "taskId": "1069951",
             "workflowTaskStartedEventAttributes": {
                 "scheduledEventId": "10",
                 "identity": "generation-fixture-worker",
-                "requestId": "62762c5b-d933-4f88-8852-7faa05385d92",
-                "historySizeBytes": "1745",
+                "requestId": "abf89ab4-1774-429d-841c-6d3bab668ead",
+                "historySizeBytes": "1694",
                 "workerVersion": {
-                    "buildId": "1720ad9149d27f569c04656135183009"
+                    "buildId": "d5d7d651230b6e3956ffc6be0671b077"
                 }
             }
         },
         {
             "eventId": "12",
-            "eventTime": "2026-12-08T00:49:01.757122Z",
+            "eventTime": "2026-12-08T22:14:38.721729Z",
             "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
-            "taskId": "1048857",
+            "taskId": "1069955",
             "workflowTaskCompletedEventAttributes": {
                 "scheduledEventId": "10",
                 "startedEventId": "11",
                 "identity": "generation-fixture-worker",
                 "workerVersion": {
-                    "buildId": "1720ad9149d27f569c04656135183009"
+                    "buildId": "d5d7d651230b6e3956ffc6be0671b077"
                 },
                 "sdkMetadata": {},
                 "meteringMetadata": {}
@@ -248,147 +248,27 @@
         },
         {
             "eventId": "13",
-            "eventTime": "2026-12-08T00:49:01.757142Z",
-            "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
-            "taskId": "1048858",
-            "activityTaskScheduledEventAttributes": {
-                "activityId": "13",
-                "activityType": {
-                    "name": "agent/generate_code"
-                },
-                "taskQueue": {
-                    "name": "generation-replay-bounded_failure",
-                    "kind": "TASK_QUEUE_KIND_NORMAL"
-                },
-                "header": {},
-                "input": {
-                    "payloads": [
-                        {
-                            "metadata": {
-                                "encoding": "anNvbi9wbGFpbg=="
-                            },
-                            "data": "eyJtZXNzYWdlcyI6W3sicm9sZSI6InN5c3RlbSIsImNvbnRlbnQiOiJHZW5lcmF0ZSBTdGFybGFyayBjb2RlIGZvciB0aGUgdXNlcidzIHJlcXVlc3QuIFJldHVybiBleGFjdGx5IG9uZSBgYGBzdGFybGFyayBjb2RlIGJsb2NrIHBlciByZXBseSwgd2l0aCB0aGUgY2xvc2luZyBgYGAgb24gaXRzIG93biBsaW5lLiJ9LHsicm9sZSI6InVzZXIiLCJjb250ZW50IjoiV3JpdGUgYSBmdW5jdGlvbiB0aGF0IHByaW50cyBhIG1hcmtlci4ifSx7InJvbGUiOiJ1c2VyIiwiY29udGVudCI6IioqQ29kZSBFeHRyYWN0aW9uIEZhaWxlZCoqXG5cblRoZSByZXNwb25zZSBkaWQgbm90IGNvbnRhaW4gYSBub24tZW1wdHkgU3RhcmxhcmsgY29kZSBibG9jay4gUmV0dXJuIGV4YWN0bHkgb25lIGBgYHN0YXJsYXJrIGNvZGUgYmxvY2sgcGVyIHJlcGx5LCB3aXRoIHRoZSBjbG9zaW5nIGBgYCBvbiBpdHMgb3duIGxpbmUuIn1dLCJjYXBhYmlsaXR5Ijoic3RhbmRhcmQiLCJmYWlsX29uX2ludmFsaWRfZm9ybWF0Ijp0cnVlfQ=="
-                        }
-                    ]
-                },
-                "scheduleToCloseTimeout": "1800s",
-                "scheduleToStartTimeout": "1800s",
-                "startToCloseTimeout": "300s",
-                "heartbeatTimeout": "0s",
-                "workflowTaskCompletedEventId": "12",
-                "retryPolicy": {
-                    "initialInterval": "5s",
-                    "backoffCoefficient": 2,
-                    "maximumInterval": "900s",
-                    "maximumAttempts": 10
-                },
-                "useWorkflowBuildId": true
-            }
-        },
-        {
-            "eventId": "14",
-            "eventTime": "2026-12-08T00:49:01.757837Z",
-            "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
-            "taskId": "1048864",
-            "activityTaskStartedEventAttributes": {
-                "scheduledEventId": "13",
-                "identity": "generation-fixture-worker",
-                "requestId": "feade147-d2af-4bb3-b93b-ef43abe9698e",
-                "attempt": 1,
-                "workerVersion": {
-                    "buildId": "1720ad9149d27f569c04656135183009"
-                }
-            }
-        },
-        {
-            "eventId": "15",
-            "eventTime": "2026-12-08T00:49:01.759222Z",
-            "eventType": "EVENT_TYPE_ACTIVITY_TASK_FAILED",
-            "taskId": "1048865",
-            "activityTaskFailedEventAttributes": {
-                "failure": {
-                    "message": "no starlark code block found in LLM response",
-                    "source": "GoSDK",
-                    "applicationFailureInfo": {
-                        "type": "StarlarkResponseFormatError",
-                        "nonRetryable": true
-                    }
-                },
-                "scheduledEventId": "13",
-                "startedEventId": "14",
-                "identity": "generation-fixture-worker",
-                "retryState": "RETRY_STATE_NON_RETRYABLE_FAILURE"
-            }
-        },
-        {
-            "eventId": "16",
-            "eventTime": "2026-12-08T00:49:01.759226Z",
-            "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
-            "taskId": "1048866",
-            "workflowTaskScheduledEventAttributes": {
-                "taskQueue": {
-                    "name": "H4C2MQ1HY6:20a12cc1-75be-4206-a746-b9d16fe6c812",
-                    "kind": "TASK_QUEUE_KIND_STICKY",
-                    "normalName": "generation-replay-bounded_failure"
-                },
-                "startToCloseTimeout": "10s",
-                "attempt": 1
-            }
-        },
-        {
-            "eventId": "17",
-            "eventTime": "2026-12-08T00:49:01.759891Z",
-            "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
-            "taskId": "1048870",
-            "workflowTaskStartedEventAttributes": {
-                "scheduledEventId": "16",
-                "identity": "generation-fixture-worker",
-                "requestId": "dff1cbcf-c11e-4c86-84be-131ca384178e",
-                "historySizeBytes": "3063",
-                "workerVersion": {
-                    "buildId": "1720ad9149d27f569c04656135183009"
-                }
-            }
-        },
-        {
-            "eventId": "18",
-            "eventTime": "2026-12-08T00:49:01.761322Z",
-            "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
-            "taskId": "1048874",
-            "workflowTaskCompletedEventAttributes": {
-                "scheduledEventId": "16",
-                "startedEventId": "17",
-                "identity": "generation-fixture-worker",
-                "workerVersion": {
-                    "buildId": "1720ad9149d27f569c04656135183009"
-                },
-                "sdkMetadata": {},
-                "meteringMetadata": {}
-            }
-        },
-        {
-            "eventId": "19",
-            "eventTime": "2026-12-08T00:49:01.761337Z",
+            "eventTime": "2026-12-08T22:14:38.721745Z",
             "eventType": "EVENT_TYPE_WORKFLOW_EXECUTION_FAILED",
-            "taskId": "1048875",
+            "taskId": "1069956",
             "workflowExecutionFailedEventAttributes": {
                 "failure": {
-                    "message": "error evaluating code: error in agent.generate_starlark: Starlark generation failed after two responses: expected a non-empty fenced code block labeled starlark. (type: StarlarkResponseFormatError, retryable: false): activity error (type: agent/generate_code, scheduledEventID: 13, startedEventID: 14, identity: generation-fixture-worker): no starlark code block found in LLM response (type: StarlarkResponseFormatError, retryable: false)",
+                    "message": "error evaluating code: error in agent.generate_starlark: Starlark generation failed: expected a non-empty fenced code block labeled starlark. (type: StarlarkResponseFormatError, retryable: false): activity error (type: agent/generate_code, scheduledEventID: 7, startedEventID: 8, identity: generation-fixture-worker): no non-empty starlark code block found in LLM response (type: StarlarkResponseFormatError, retryable: false)",
                     "source": "GoSDK",
                     "cause": {
-                        "message": "error in agent.generate_starlark: Starlark generation failed after two responses: expected a non-empty fenced code block labeled starlark. (type: StarlarkResponseFormatError, retryable: false): activity error (type: agent/generate_code, scheduledEventID: 13, startedEventID: 14, identity: generation-fixture-worker): no starlark code block found in LLM response (type: StarlarkResponseFormatError, retryable: false)",
+                        "message": "error in agent.generate_starlark: Starlark generation failed: expected a non-empty fenced code block labeled starlark. (type: StarlarkResponseFormatError, retryable: false): activity error (type: agent/generate_code, scheduledEventID: 7, startedEventID: 8, identity: generation-fixture-worker): no non-empty starlark code block found in LLM response (type: StarlarkResponseFormatError, retryable: false)",
                         "source": "GoSDK",
                         "cause": {
-                            "message": "error in agent.generate_starlark: Starlark generation failed after two responses: expected a non-empty fenced code block labeled starlark. (type: StarlarkResponseFormatError, retryable: false): activity error (type: agent/generate_code, scheduledEventID: 13, startedEventID: 14, identity: generation-fixture-worker): no starlark code block found in LLM response (type: StarlarkResponseFormatError, retryable: false)",
+                            "message": "error in agent.generate_starlark: Starlark generation failed: expected a non-empty fenced code block labeled starlark. (type: StarlarkResponseFormatError, retryable: false): activity error (type: agent/generate_code, scheduledEventID: 7, startedEventID: 8, identity: generation-fixture-worker): no non-empty starlark code block found in LLM response (type: StarlarkResponseFormatError, retryable: false)",
                             "source": "GoSDK",
                             "cause": {
-                                "message": "Starlark generation failed after two responses: expected a non-empty fenced code block labeled starlark.",
+                                "message": "Starlark generation failed: expected a non-empty fenced code block labeled starlark.",
                                 "source": "GoSDK",
                                 "cause": {
                                     "message": "activity error",
                                     "source": "GoSDK",
                                     "cause": {
-                                        "message": "no starlark code block found in LLM response",
+                                        "message": "no non-empty starlark code block found in LLM response",
                                         "source": "GoSDK",
                                         "applicationFailureInfo": {
                                             "type": "StarlarkResponseFormatError",
@@ -396,13 +276,13 @@
                                         }
                                     },
                                     "activityFailureInfo": {
-                                        "scheduledEventId": "13",
-                                        "startedEventId": "14",
+                                        "scheduledEventId": "7",
+                                        "startedEventId": "8",
                                         "identity": "generation-fixture-worker",
                                         "activityType": {
                                             "name": "agent/generate_code"
                                         },
-                                        "activityId": "13",
+                                        "activityId": "7",
                                         "retryState": "RETRY_STATE_NON_RETRYABLE_FAILURE"
                                     }
                                 },
@@ -424,7 +304,7 @@
                     }
                 },
                 "retryState": "RETRY_STATE_RETRY_POLICY_NOT_SET",
-                "workflowTaskCompletedEventId": "18"
+                "workflowTaskCompletedEventId": "12"
             }
         }
     ]

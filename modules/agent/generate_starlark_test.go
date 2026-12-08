@@ -71,13 +71,14 @@ func TestGenerateStarlarkFormatting(t *testing.T) {
 		providerFailure bool
 	}{
 		{name: "valid first response", replies: []string{valid}, wantCalls: 1},
-		{name: "corrected response", replies: []string{"private model prose", valid}, wantCalls: 2},
-		{name: "missing fences", replies: []string{"private model prose"}, wantCalls: 2, wantError: true},
-		{name: "unlabeled fences", replies: []string{"```\nprint(1)\n```"}, wantCalls: 2, wantError: true},
-		{name: "empty fences", replies: []string{"```starlark\n```"}, wantCalls: 2, wantError: true},
-		{name: "whitespace fences", replies: []string{"```starlark\n  \t\n```"}, wantCalls: 2, wantError: true},
+		{name: "malformed response is not corrected", replies: []string{"private model prose", valid}, wantCalls: 1, wantError: true},
+		{name: "missing fences", replies: []string{"private model prose"}, wantCalls: 1, wantError: true},
+		{name: "unlabeled fences", replies: []string{"```\nprint(1)\n```"}, wantCalls: 1, wantError: true},
+		{name: "empty fences", replies: []string{"```starlark\n```"}, wantCalls: 1, wantError: true},
+		{name: "whitespace fences", replies: []string{"```starlark\n  \t\n```"}, wantCalls: 1, wantError: true},
 		{name: "legacy activity retries", replies: []string{"no code", valid}, wantCalls: 2, legacy: true},
-		{name: "provider retry then format correction", replies: []string{"", "no code", valid}, wantCalls: 3, providerFailure: true},
+		{name: "provider retry then success", replies: []string{"", valid}, wantCalls: 2, providerFailure: true},
+		{name: "provider retry then malformed response", replies: []string{"", "private model prose", valid}, wantCalls: 2, providerFailure: true, wantError: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var mu sync.Mutex
@@ -128,12 +129,12 @@ func TestGenerateStarlarkFormatting(t *testing.T) {
 			env.ExecuteWorkflow(generationParent(mod))
 			err = env.GetWorkflowError()
 			if tt.wantError {
-				if err == nil || !strings.Contains(err.Error(), "Starlark generation failed after two responses") {
+				if err == nil || !strings.Contains(err.Error(), "Starlark generation failed: expected a non-empty fenced code block labeled starlark.") {
 					t.Fatalf("unexpected error: %v", err)
 				}
 				foundFormatError := false
 				for cause := err; cause != nil; cause = errors.Unwrap(cause) {
-					if appErr, ok := cause.(*temporal.ApplicationError); ok && appErr.Type() == "StarlarkResponseFormatError" && strings.HasPrefix(appErr.Error(), "Starlark generation failed after two responses") {
+					if appErr, ok := cause.(*temporal.ApplicationError); ok && appErr.Type() == "StarlarkResponseFormatError" && strings.HasPrefix(appErr.Error(), "Starlark generation failed:") {
 						var activityErr *temporal.ActivityError
 						var extractionErr *temporal.ApplicationError
 						foundFormatError = appErr.NonRetryable() && errors.As(appErr.Unwrap(), &activityErr) && errors.As(activityErr.Unwrap(), &extractionErr) && extractionErr.Type() == "StarlarkResponseFormatError" && extractionErr.NonRetryable()
@@ -170,8 +171,8 @@ func TestGenerateStarlarkFormatting(t *testing.T) {
 			}
 			elapsed := env.Now().Sub(start)
 			if tt.providerFailure {
-				if elapsed < 5*time.Second || len(attempts) != 3 || attempts[0] != 1 || attempts[1] != 2 || attempts[2] != 1 {
-					t.Errorf("provider retry and correction: attempts=%v elapsed=%s", attempts, elapsed)
+				if elapsed < 5*time.Second || len(attempts) != 2 || attempts[0] != 1 || attempts[1] != 2 {
+					t.Errorf("provider retry: attempts=%v elapsed=%s", attempts, elapsed)
 				}
 			} else {
 				if elapsed >= 5*time.Second {
@@ -187,10 +188,9 @@ func TestGenerateStarlarkFormatting(t *testing.T) {
 			if len(first) != 2 || first[0].Role != "system" || !strings.Contains(first[0].Content, "```starlark") || first[1].Content != "Write a function that prints a marker." {
 				t.Fatalf("initial messages: %+v", first)
 			}
-			if tt.wantCalls > 1 {
-				second := requests[len(requests)-1]
-				if len(second) != 3 || second[2].Role != "user" || !strings.Contains(second[2].Content, "Code Extraction Failed") || !strings.Contains(second[2].Content, "```starlark") {
-					t.Fatalf("correction messages: %+v", second)
+			for _, request := range requests {
+				if len(request) != 2 || request[0] != first[0] || request[1] != first[1] {
+					t.Fatalf("unexpected corrective request: %+v", request)
 				}
 			}
 		})
@@ -198,45 +198,35 @@ func TestGenerateStarlarkFormatting(t *testing.T) {
 }
 
 func TestGenerateStarlarkCancellationWithFormatFailure(t *testing.T) {
-	for _, cancelOn := range []int{1, 2} {
-		t.Run(fmt.Sprintf("response_%d", cancelOn), func(t *testing.T) {
-			logger := slogt.New(t)
-			mod, err := NewModule(ModuleConfig{}, nil, scriptrt.NewRuntime(logger), logger, worker.NewMockWorker(), nil, nil, nil, "", workflowexec.NewTenantExecutor(workflowexec.ModeSingle), AgentWorkflowName)
-			if err != nil {
-				t.Fatal(err)
-			}
-			mod.runtime = scriptrt.NewRuntimeWithModules(logger, scriptrt.NewModules(scriptrt.WithModule(ModuleName, mod)))
-			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-			env.RegisterActivityWithOptions(mod.generateCodeActivity, activity.RegisterOptions{Name: "agent/generate_code"})
-			env.OnActivity("agent/generate_code", mock.Anything, mock.Anything).Return(nil, temporal.NewNonRetryableApplicationError("missing code", "StarlarkResponseFormatError", nil))
-			generate := mod.generateCode
-			calls := 0
-			var cancel workflow.CancelFunc
-			mod.generateCode = func(ctx workflow.Context, args generateCodeArgs, options ...temporalutil.ActivityOption) temporalutil.Future[generateCodeResult] {
-				calls++
-				future := generate(ctx, args, options...)
-				// A ready failure and cancellation can be delivered in the same task.
-				_, _ = future.Get(ctx)
-				if calls == cancelOn {
-					cancel()
-				}
-				return future
-			}
-			env.ExecuteWorkflow(func(ctx workflow.Context) (map[string]string, error) {
-				ctx, cancel = workflow.WithCancel(ctx)
-				return generationParent(mod)(ctx)
-			})
-			if err := env.GetWorkflowError(); !temporal.IsCanceledError(err) {
-				t.Fatalf("cancellation lost to format failure: %v", err)
-			}
-			if calls != cancelOn {
-				t.Fatalf("generation calls=%d, want %d", calls, cancelOn)
-			}
-		})
+	logger := slogt.New(t)
+	mod, err := NewModule(ModuleConfig{}, nil, scriptrt.NewRuntime(logger), logger, worker.NewMockWorker(), nil, nil, nil, "", workflowexec.NewTenantExecutor(workflowexec.ModeSingle), AgentWorkflowName)
+	if err != nil {
+		t.Fatal(err)
 	}
+	mod.runtime = scriptrt.NewRuntimeWithModules(logger, scriptrt.NewModules(scriptrt.WithModule(ModuleName, mod)))
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	env.RegisterActivityWithOptions(mod.generateCodeActivity, activity.RegisterOptions{Name: "agent/generate_code"})
+	env.OnActivity("agent/generate_code", mock.Anything, mock.Anything).Return(nil, temporal.NewNonRetryableApplicationError("missing code", "StarlarkResponseFormatError", nil)).Once()
+	generate := mod.generateCode
+	var cancel workflow.CancelFunc
+	mod.generateCode = func(ctx workflow.Context, args generateCodeArgs, options ...temporalutil.ActivityOption) temporalutil.Future[generateCodeResult] {
+		future := generate(ctx, args, options...)
+		// A ready failure and cancellation can be delivered in the same task.
+		_, _ = future.Get(ctx)
+		cancel()
+		return future
+	}
+	env.ExecuteWorkflow(func(ctx workflow.Context) (map[string]string, error) {
+		ctx, cancel = workflow.WithCancel(ctx)
+		return generationParent(mod)(ctx)
+	})
+	if err := env.GetWorkflowError(); !temporal.IsCanceledError(err) {
+		t.Fatalf("cancellation lost to format failure: %v", err)
+	}
+	env.AssertExpectations(t)
 }
 
-func TestGenerateStarlarkDoesNotCorrectOtherFailures(t *testing.T) {
+func TestGenerateStarlarkPropagatesOtherFailures(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
 		failure error
@@ -259,11 +249,12 @@ func TestGenerateStarlarkDoesNotCorrectOtherFailures(t *testing.T) {
 					t.Errorf("unexpected corrective request: %+v", args.Messages)
 				}
 				return nil, tt.failure
-			})
+			}).Once()
 			env.ExecuteWorkflow(generationParent(mod))
 			if err := env.GetWorkflowError(); err == nil || !strings.Contains(err.Error(), tt.failure.Error()) {
 				t.Fatalf("original failure lost: %v", err)
 			}
+			env.AssertExpectations(t)
 		})
 	}
 }
