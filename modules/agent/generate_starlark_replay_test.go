@@ -27,7 +27,7 @@ import (
 var generationReplayHistories embed.FS
 
 func TestGenerateStarlarkSerializedReplay(t *testing.T) {
-	for _, name := range []string{"legacy_success", "legacy_failure", "bounded_success", "bounded_failure", "bounded_correction"} {
+	for _, name := range []string{"legacy_success", "legacy_failure", "bounded_success", "bounded_failure"} {
 		t.Run(name, func(t *testing.T) {
 			data, err := generationReplayHistories.ReadFile("testdata/generation_" + name + ".json")
 			if err != nil {
@@ -58,9 +58,6 @@ func TestGenerateStarlarkSerializedReplay(t *testing.T) {
 				}
 			}
 			wantScheduled := 1
-			if bounded && name != "bounded_success" {
-				wantScheduled = 2
-			}
 			if marker != bounded || scheduled != wantScheduled {
 				t.Fatalf("fixture: versioned=%t activities=%d", marker, scheduled)
 			}

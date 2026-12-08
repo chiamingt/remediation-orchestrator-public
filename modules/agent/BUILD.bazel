@@ -107,7 +107,6 @@ go_test(
         "testdata/approval_legacy_pending.json",
         "testdata/execution_timeout_legacy.json",
         "testdata/execution_timeout_v1.json",
-        "testdata/generation_bounded_correction.json",
         "testdata/generation_bounded_failure.json",
         "testdata/generation_bounded_success.json",
         "testdata/generation_legacy_failure.json",

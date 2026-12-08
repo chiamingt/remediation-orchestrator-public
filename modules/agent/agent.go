@@ -608,14 +608,7 @@ func (mod *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.Star
 					if wctx.Err() != nil {
 						return nil, wctx.Err()
 					}
-					args.Messages = append(args.Messages, llm.Message{Role: "user", Content: "**Code Extraction Failed**\n\nThe response did not contain a non-empty Starlark code block. " + responseFormatInstruction})
-					result, err = mod.generateCode(wctx, args).Get(wctx)
-					if errors.As(err, &formatErr) && formatErr.Type() == starlarkResponseFormatErrorType {
-						if wctx.Err() != nil {
-							return nil, wctx.Err()
-						}
-						return nil, temporal.NewNonRetryableApplicationError("Starlark generation failed after two responses: expected a non-empty fenced code block labeled starlark.", starlarkResponseFormatErrorType, err)
-					}
+					return nil, temporal.NewNonRetryableApplicationError("Starlark generation failed: expected a non-empty fenced code block labeled starlark.", starlarkResponseFormatErrorType, err)
 				}
 				if err != nil {
 					return nil, err
