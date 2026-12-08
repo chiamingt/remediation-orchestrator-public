@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -36,9 +37,11 @@ import (
 )
 
 const (
-	ModuleName                          = workflownames.AgentModule
-	AgentWorkflowName                   = workflownames.AgentWorkflow
-	agentExecuteTimeoutResultVersionKey = "agent-execute-timeout-result"
+	ModuleName                            = workflownames.AgentModule
+	AgentWorkflowName                     = workflownames.AgentWorkflow
+	agentExecuteTimeoutResultVersionKey   = "agent-execute-timeout-result"
+	agentGenerateStarlarkFormatVersionKey = "agent-generate-starlark-format-recovery"
+	starlarkResponseFormatErrorType       = "StarlarkResponseFormatError"
 )
 
 // Tool type constants
@@ -198,6 +201,8 @@ type generateCodeArgs struct {
 	Messages   []llm.Message `json:"messages"`
 	Capability string        `json:"capability,omitempty"`
 	Model      string        `json:"model,omitempty"`
+	// Omitted by legacy histories and agent.execute, which retain activity retries.
+	FailOnInvalidFormat bool `json:"fail_on_invalid_format,omitempty"`
 }
 
 type generateCodeResult struct {
@@ -586,13 +591,32 @@ func (mod *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.Star
 				{Name: "result", Doc: "The generated Starlark code and metadata"},
 			},
 			func(wctx workflow.Context, prompt string) (map[string]interface{}, error) {
-				result, err := mod.generateCode(wctx, generateCodeArgs{
+				args := generateCodeArgs{
 					Messages: []llm.Message{
 						{Role: "user", Content: prompt},
 					},
 					Capability: mod.config.DefaultCapability,
 					Model:      mod.config.DefaultModel,
-				}).Get(wctx)
+				}
+				if workflow.GetVersion(wctx, agentGenerateStarlarkFormatVersionKey, workflow.DefaultVersion, 1) >= 1 {
+					args.FailOnInvalidFormat = true
+					args.Messages = append([]llm.Message{{Role: "system", Content: "Generate Starlark code for the user's request. " + responseFormatInstruction}}, args.Messages...)
+				}
+				result, err := mod.generateCode(wctx, args).Get(wctx)
+				var formatErr *temporal.ApplicationError
+				if args.FailOnInvalidFormat && errors.As(err, &formatErr) && formatErr.Type() == starlarkResponseFormatErrorType {
+					if wctx.Err() != nil {
+						return nil, wctx.Err()
+					}
+					args.Messages = append(args.Messages, llm.Message{Role: "user", Content: "**Code Extraction Failed**\n\nThe response did not contain a non-empty Starlark code block. " + responseFormatInstruction})
+					result, err = mod.generateCode(wctx, args).Get(wctx)
+					if errors.As(err, &formatErr) && formatErr.Type() == starlarkResponseFormatErrorType {
+						if wctx.Err() != nil {
+							return nil, wctx.Err()
+						}
+						return nil, temporal.NewNonRetryableApplicationError("Starlark generation failed after two responses: expected a non-empty fenced code block labeled starlark.", starlarkResponseFormatErrorType, err)
+					}
+				}
 				if err != nil {
 					return nil, err
 				}
@@ -644,6 +668,9 @@ func (mod *Module) generateCodeActivity(ctx context.Context, args generateCodeAr
 	}
 
 	extractedCode := mod.extractCodeFromResponse(response.Response)
+	if args.FailOnInvalidFormat && strings.TrimSpace(extractedCode) == "" {
+		return nil, temporal.NewNonRetryableApplicationError("no non-empty starlark code block found in LLM response", starlarkResponseFormatErrorType, nil)
+	}
 	if extractedCode == "" {
 		return nil, fmt.Errorf("no starlark code block found in LLM response")
 	}
