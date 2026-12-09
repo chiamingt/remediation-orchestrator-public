@@ -263,6 +263,26 @@ jobs:
         run: |
           "${RUNNER_TEMP}/bazelisk" version
 
+      - name: Resolve Chromium dependencies
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          # Keep successfully downloaded packages on this runner between attempts.
+          for attempt in 1 2 3; do
+            if "${RUNNER_TEMP}/bazelisk" build --config=ci --nobuild \
+              --repository_cache="${BAZEL_APT_CACHE}" //rules/playwright:chromium_sysroot; then
+              exit 0
+            else
+              bazel_status=$?
+            fi
+            if (( attempt == 3 )); then
+              exit "${bazel_status}"
+            fi
+            delay=$((30 * attempt))
+            echo "Chromium dependency resolution failed on attempt ${attempt}. Retrying in ${delay}s."
+            sleep "${delay}"
+          done
+
       - name: Test
         id: test
         shell: bash
