@@ -3,15 +3,14 @@
 
 """Populate or verify the download cache for the CI APT repositories."""
 
-from argparse import ArgumentParser
 import hashlib
 import json
-from pathlib import Path
 import re
 import shutil
 import subprocess
+from argparse import ArgumentParser
+from pathlib import Path
 from tempfile import TemporaryDirectory
-
 
 APT_LOCK_DIRS = (
     Path("rules/playwright/apt"),
@@ -139,11 +138,7 @@ def main():
                     resolve(args.bazel, args.cache, scratch / "seed", platform, TARGETS),
                     check=True,
                 )
-            lockfiles = [
-                lock
-                for directory in APT_LOCK_DIRS
-                for lock in sorted(directory.glob("packages_*.lock.json"))
-            ]
+            lockfiles = [lock for directory in APT_LOCK_DIRS for lock in sorted(directory.glob("packages_*.lock.json"))]
             count = prepare_archive(args.cache, lockfiles)
             print(f"Prepared archive with {count} verified APT downloads", flush=True)
 

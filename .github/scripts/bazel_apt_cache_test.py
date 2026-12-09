@@ -3,9 +3,9 @@
 
 import hashlib
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 
 from bazel_apt_cache import prepare_archive
 
