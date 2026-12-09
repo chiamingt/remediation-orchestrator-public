@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/starlarkutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/wfutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax"
 )
 
@@ -33,120 +32,100 @@ func (cv *CodeValidator) Validate(code string) (*ValidateResult, error) {
 	if trimmed == "" {
 		return nil, fmt.Errorf("empty code provided")
 	}
-
 	expr, err := starlarkutil.ValidateSingleExpression(trimmed)
 	if err != nil {
 		return nil, fmt.Errorf("error parsing code: %w", err)
 	}
-
-	if err := starlarkutil.ValidateNoDangerousOperations(expr); err != nil {
+	if err = starlarkutil.ValidateNoDangerousOperations(expr); err != nil {
 		return nil, err
 	}
 
-	// Try expression tool validator first
-	expressionValidator := &expressionToolValidator{
-		registeredTools: cv.registeredTools,
-		allowedTools:    cv.allowedTools,
+	call, _ := starlarkutil.UnwrapParenExpr(expr).(*syntax.CallExpr)
+	var ident *syntax.Ident
+	if call != nil {
+		ident, _ = starlarkutil.UnwrapParenExpr(call.Fn).(*syntax.Ident)
 	}
-	if result, _ := expressionValidator.validate(trimmed); result != nil {
-		return result, nil
-	}
-
-	// Function tool validator handles all remaining cases
-	functionValidator := &functionToolValidator{
-		allowedTools: cv.allowedTools,
-		validChoices: cv.validChoices,
-	}
-	return functionValidator.validate(expr)
-}
-
-type expressionToolValidator struct {
-	registeredTools map[string]*RegisteredTool
-	allowedTools    []string
-}
-
-func (v *expressionToolValidator) validate(code string) (*ValidateResult, error) {
-	normalized := starlarkutil.NormalizeExpression(code)
-	normalizedHash := sha256.Sum256([]byte(normalized))
-	normalizedHashStr := hex.EncodeToString(normalizedHash[:])
-
-	for _, toolName := range v.allowedTools {
-		if tool, exists := v.registeredTools[toolName]; exists && tool.ToolType == ToolTypeExpression {
-			if tool.SourceHash == normalizedHashStr {
-				return &ValidateResult{
-					Command:      tool.Name,
-					IsChooseCall: false,
-					IsExpression: true,
-					Expression:   tool.Source,
-				}, nil
-			}
+	// Registering an expression must not bypass the final-choice contract.
+	var choiceResult *ValidateResult
+	if ident != nil && ident.Name == "choose" {
+		choiceResult, err = cv.validateChooseCall(call)
+		if err != nil {
+			return nil, err
 		}
 	}
 
-	return nil, fmt.Errorf("not a registered expression tool")
-}
-
-type functionToolValidator struct {
-	allowedTools []string
-	validChoices map[string]string
-}
-
-func (v *functionToolValidator) validate(expr syntax.Expr) (*ValidateResult, error) {
-	// Extract the top-level function call
-	call, fnName, err := starlarkutil.ExtractTopLevelFunctionCall(expr)
-	if err != nil {
-		return nil, fmt.Errorf("generated code must call a tool() directly: %w", err)
-	}
-
-	// Count tool calls to ensure there's exactly one from our allowed list
-	toolCallCount := starlarkutil.CountFunctionCalls(expr, v.allowedTools)
-	if toolCallCount == 0 && fnName != "choose" {
-		return nil, fmt.Errorf("no tool call found in the code - you must call one of the allowed tools: %v, or use choose()", v.allowedTools)
-	}
-	if toolCallCount > 1 {
-		return nil, fmt.Errorf("multiple tool calls detected (%d) - you must make exactly ONE tool call per iteration.\nRemember: Call ONE tool, examine its output, then decide what to do next", toolCallCount)
-	}
-
-	// Special case: check if this is a choose call
-	if fnName == "choose" {
-		return v.validateChooseCall(call)
-	}
-
-	// Validate the top-level call is in the allowed list
-	if err := starlarkutil.ValidateFunctionInList(fnName, v.allowedTools); err != nil {
-		return nil, fmt.Errorf("tool %q is not allowed in this context. Allowed tools: %v", fnName, v.allowedTools)
-	}
-
-	return &ValidateResult{
-		Command:      fnName,
-		IsChooseCall: false,
-		IsExpression: false,
-	}, nil
-}
-
-func (v *functionToolValidator) validateChooseCall(call *syntax.CallExpr) (*ValidateResult, error) {
-	functionCallCount := starlarkutil.CountFunctionCallsInArguments(call)
-	if functionCallCount > 0 {
-		return nil, fmt.Errorf("choose() arguments must be plain literals - found %d function call(s).\nCall functions separately first to gather information, then use choose() with literal string values based on what you learned", functionCallCount)
-	}
-
-	if v.validChoices != nil && len(call.Args) > 0 {
-		if lit, ok := call.Args[0].(*syntax.Literal); ok {
-			if choiceValue, ok := lit.Value.(string); ok {
-				if _, valid := v.validChoices[choiceValue]; !valid {
-					var choices []string
-					for choice := range wfutil.Iterate(v.validChoices) {
-						choices = append(choices, choice)
-					}
-					return nil, fmt.Errorf("invalid choice '%s' in choose() call. Valid choices are: %v", choiceValue, choices)
-				}
-			}
+	// Expression tools authorize the stored source, including its fixed arguments.
+	normalized := starlarkutil.NormalizeExpression(trimmed)
+	hash := sha256.Sum256([]byte(normalized))
+	hashString := hex.EncodeToString(hash[:])
+	for _, name := range cv.allowedTools {
+		tool := cv.registeredTools[name]
+		if tool != nil && tool.Name == name && tool.ToolType == ToolTypeExpression && tool.SourceHash == hashString {
+			return &ValidateResult{Command: name, IsExpression: true, Expression: tool.Source}, nil
 		}
 	}
 
-	return &ValidateResult{
-		Command:      "choose",
-		IsChooseCall: true,
-		IsExpression: false,
-	}, nil
+	if choiceResult != nil {
+		return choiceResult, nil
+	}
+	if call == nil {
+		return nil, fmt.Errorf("generated code must call a tool() directly")
+	}
+	// A short-name match must never authorize a different module's function.
+	if ident == nil {
+		return nil, fmt.Errorf("generated code must call a bare tool name or an exact registered expression")
+	}
+	if err := starlarkutil.ValidateFunctionInList(ident.Name, cv.allowedTools); err != nil {
+		return nil, err
+	}
+	tool := cv.registeredTools[ident.Name]
+	if tool == nil || tool.Name != ident.Name || tool.ToolType != ToolTypeFunction {
+		return nil, fmt.Errorf("tool %q is not a registered function tool", ident.Name)
+	}
+	// Reject arguments before evaluation: even an eventual arity error is too late
+	// to prevent side effects in a nested argument expression.
+	if len(call.Args) != 0 {
+		return nil, fmt.Errorf("function tool %q must be called without arguments", ident.Name)
+	}
+	return &ValidateResult{Command: ident.Name}, nil
+}
+
+func (cv *CodeValidator) validateChooseCall(call *syntax.CallExpr) (*ValidateResult, error) {
+	names := [...]string{"choice", "description"}
+	values := make(map[string]string, len(names))
+	keywordSeen := false
+	for i, arg := range call.Args {
+		var name string
+		if keyword, ok := arg.(*syntax.BinaryExpr); ok && keyword.Op == syntax.EQ {
+			ident, ok := keyword.X.(*syntax.Ident)
+			if !ok || (ident.Name != "choice" && ident.Name != "description") {
+				return nil, fmt.Errorf("choose() accepts only choice and description")
+			}
+			name, arg, keywordSeen = ident.Name, keyword.Y, true
+		} else {
+			if keywordSeen || i >= len(names) {
+				return nil, fmt.Errorf("choose() requires choice and description without extra positional arguments")
+			}
+			name = names[i]
+		}
+		if _, exists := values[name]; exists {
+			return nil, fmt.Errorf("choose() argument %q was supplied more than once", name)
+		}
+		literal, ok := starlarkutil.UnwrapParenExpr(arg).(*syntax.Literal)
+		if !ok || literal.Token != syntax.STRING {
+			return nil, fmt.Errorf("choose() argument %q must be a literal string", name)
+		}
+		value, ok := literal.Value.(string)
+		if !ok {
+			return nil, fmt.Errorf("choose() argument %q must be a literal string", name)
+		}
+		values[name] = value
+	}
+	if len(values) != len(names) {
+		return nil, fmt.Errorf("choose() requires both choice and description")
+	}
+	if _, ok := cv.validChoices[values["choice"]]; !ok {
+		return nil, fmt.Errorf("invalid choice %q in choose() call", values["choice"])
+	}
+	return &ValidateResult{Command: "choose", IsChooseCall: true}, nil
 }
