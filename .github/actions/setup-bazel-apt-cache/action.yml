@@ -4,8 +4,8 @@
 name: Set up Bazel with APT downloads
 description: Install Bazelisk and restore the pinned Ubuntu package downloads.
 inputs:
-  preflight-target:
-    description: Bazel target to resolve before the build or test.
+  preflight-targets:
+    description: Bazel targets to resolve before the build or test, one target per line.
     required: false
     default: ""
 outputs:
@@ -45,15 +45,20 @@ runs:
         restore-keys: nro-bazel-apt-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.bazelversion') }}-
 
     - name: Resolve Bazel dependencies
-      if: inputs.preflight-target != ''
+      if: inputs.preflight-targets != ''
       shell: bash
       env:
-        BAZEL_PREFLIGHT_TARGET: ${{ inputs.preflight-target }}
+        BAZEL_PREFLIGHT_TARGETS: ${{ inputs.preflight-targets }}
       run: |
+        targets=()
+        while IFS= read -r target; do
+          targets+=("${target}")
+        done <<< "${BAZEL_PREFLIGHT_TARGETS}"
+
         # Keep successfully downloaded packages on this runner between attempts.
         for attempt in 1 2 3; do
           if "${RUNNER_TEMP}/bazelisk" build --config=ci --nobuild \
-            --repository_cache="${BAZEL_APT_CACHE}" "${BAZEL_PREFLIGHT_TARGET}"; then
+            --repository_cache="${BAZEL_APT_CACHE}" -- "${targets[@]}"; then
             exit 0
           else
             bazel_status=$?

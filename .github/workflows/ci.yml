@@ -260,7 +260,7 @@ jobs:
         timeout-minutes: 30
         uses: ./.github/actions/setup-bazel-apt-cache
         with:
-          preflight-target: //rules/playwright:chromium_sysroot
+          preflight-targets: //rules/playwright:chromium_sysroot
 
       - name: Show Bazel version
         run: |
@@ -643,8 +643,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Bazel with APT downloads
+      - name: Set up Bazel and resolve APT dependencies
+        timeout-minutes: 30
         uses: ./.github/actions/setup-bazel-apt-cache
+        with:
+          preflight-targets: |-
+            //rules/playwright:chromium_sysroot
+            //integration/sim/sshdockersim/ssh_server:noble
+            //validation/images/debian_curl:jammy
+            //validation/images/debian_curl:noble
 
       - name: Build
         shell: bash
@@ -676,7 +683,7 @@ jobs:
         timeout-minutes: 30
         uses: ./.github/actions/setup-bazel-apt-cache
         with:
-          preflight-target: //cmd/maestro:maestro.image.index
+          preflight-targets: //cmd/maestro:maestro.image.index
 
       - name: Build Remediation Orchestrator image
         shell: bash
