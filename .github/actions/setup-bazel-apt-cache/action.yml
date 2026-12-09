@@ -3,6 +3,11 @@
 
 name: Set up Bazel with APT downloads
 description: Install Bazelisk and restore the pinned Ubuntu package downloads.
+inputs:
+  preflight-target:
+    description: Bazel target to resolve before the build or test.
+    required: false
+    default: ""
 outputs:
   cache-hit:
     description: Whether the exact cache key was restored.
@@ -38,3 +43,25 @@ runs:
               'validation/images/debian_curl/apt/packages_*.lock.json')
           }}
         restore-keys: nro-bazel-apt-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.bazelversion') }}-
+
+    - name: Resolve Bazel dependencies
+      if: inputs.preflight-target != ''
+      shell: bash
+      env:
+        BAZEL_PREFLIGHT_TARGET: ${{ inputs.preflight-target }}
+      run: |
+        # Keep successfully downloaded packages on this runner between attempts.
+        for attempt in 1 2 3; do
+          if "${RUNNER_TEMP}/bazelisk" build --config=ci --nobuild \
+            --repository_cache="${BAZEL_APT_CACHE}" "${BAZEL_PREFLIGHT_TARGET}"; then
+            exit 0
+          else
+            bazel_status=$?
+          fi
+          if (( attempt == 3 )); then
+            exit "${bazel_status}"
+          fi
+          delay=$((30 * attempt))
+          echo "Bazel dependency resolution failed on attempt ${attempt}. Retrying in ${delay}s."
+          sleep "${delay}"
+        done
