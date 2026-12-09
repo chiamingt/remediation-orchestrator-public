@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Set up Bazel with APT downloads
+description: Install Bazelisk and restore the pinned Ubuntu package downloads.
+outputs:
+  cache-hit:
+    description: Whether the exact cache key was restored.
+    value: ${{ steps.restore.outputs.cache-hit }}
+  cache-key:
+    description: Primary cache key for this set of APT locks.
+    value: ${{ steps.restore.outputs.cache-primary-key }}
+runs:
+  using: composite
+  steps:
+    - name: Install Bazelisk
+      shell: bash
+      env:
+        BAZELISK_VERSION: 1.29.0
+        BAZELISK_SHA256: 5a408715e932c0250d28bd84555f12edbf70117de42f9181691c736eacc4a992
+      run: |
+        curl --fail --location --retry 3 \
+          --output "${RUNNER_TEMP}/bazelisk" \
+          "https://github.com/bazelbuild/bazelisk/releases/download/v${BAZELISK_VERSION}/bazelisk-linux-amd64"
+        echo "${BAZELISK_SHA256}  ${RUNNER_TEMP}/bazelisk" | sha256sum --check -
+        chmod +x "${RUNNER_TEMP}/bazelisk"
+        echo "BAZEL_APT_CACHE=${RUNNER_TEMP}/bazel-apt-cache" >> "$GITHUB_ENV"
+
+    - name: Restore Bazel APT downloads
+      id: restore
+      uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+      with:
+        path: ${{ runner.temp }}/bazel-apt-cache/content_addressable
+        key: >-
+          nro-bazel-apt-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.bazelversion') }}-${{
+            hashFiles('rules/playwright/apt/packages_*.lock.json',
+              'integration/sim/sshdockersim/ssh_server/apt/packages_*.lock.json',
+              'validation/images/debian_curl/apt/packages_*.lock.json')
+          }}
+        restore-keys: nro-bazel-apt-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.bazelversion') }}-
