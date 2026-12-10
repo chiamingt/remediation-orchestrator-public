@@ -66,6 +66,7 @@ def resolve(bazel, cache, output_base, platform, targets, downloader=None):
         f"--output_base={output_base}",
         "build",
         "--nobuild",
+        "--config=download-retries",
         f"--platforms=//platforms:{platform}",
         f"--repository_cache={cache}",
         "--repo_contents_cache=",
@@ -135,7 +136,7 @@ def main():
         else:
             for platform in PLATFORMS:
                 command = resolve(args.bazel, args.cache, scratch / "seed", platform, TARGETS)
-                subprocess.run(["bash", Path(__file__).with_name("retry_bazel.sh"), *command], check=True)
+                subprocess.run(command, check=True)
             lockfiles = [lock for directory in APT_LOCK_DIRS for lock in sorted(directory.glob("packages_*.lock.json"))]
             count = prepare_archive(args.cache, lockfiles)
             print(f"Prepared archive with {count} verified APT downloads", flush=True)

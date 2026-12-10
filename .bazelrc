@@ -10,6 +10,11 @@ common --@aspect_rules_ts//ts:skipLibCheck=honor_tsconfig
 # with the image cross-compiler (LLD cannot link the bundled upb bootstrap).
 common --@protobuf//bazel/toolchains:prefer_prebuilt_protoc
 
+# Retry individual dependency downloads during transient HTTP failures.
+common:download-retries --http_connector_attempts=12
+common:download-retries --http_connector_retry_max_timeout=30s
+
+common:ci --config=download-retries
 common:ci --color=yes
 common:ci --lockfile_mode=error
 common:ci --experimental_profile_include_target_label

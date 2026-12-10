@@ -259,11 +259,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Bazel and resolve Chromium dependencies
-        timeout-minutes: 30
+      - name: Set up Bazel with APT downloads
         uses: ./.github/actions/setup-bazel-apt-cache
-        with:
-          preflight-targets: //rules/playwright:chromium_sysroot
 
       - name: Show Bazel version
         run: |
@@ -446,7 +443,7 @@ jobs:
           GROUP: ${{ matrix.group }}
         run: |
           # Bazel query includes manual-tagged tests, while `bazel test //...` does not.
-          targets="$("${RUNNER_TEMP}/bazelisk" query --repository_cache="${BAZEL_APT_CACHE}" "(${QUERY}) except attr(\"tags\", \"manual\", tests(//integration/...))")"
+          targets="$("${RUNNER_TEMP}/bazelisk" query --config=download-retries --repository_cache="${BAZEL_APT_CACHE}" "(${QUERY}) except attr(\"tags\", \"manual\", tests(//integration/...))")"
           if [[ -z "${targets}" ]]; then
             echo "::error::No integration test targets matched the ${GROUP} query."
             exit 1
@@ -646,15 +643,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Bazel and resolve APT dependencies
-        timeout-minutes: 30
+      - name: Set up Bazel with APT downloads
         uses: ./.github/actions/setup-bazel-apt-cache
-        with:
-          preflight-targets: |-
-            //rules/playwright:chromium_sysroot
-            //integration/sim/sshdockersim/ssh_server:noble
-            //validation/images/debian_curl:jammy
-            //validation/images/debian_curl:noble
 
       - name: Build
         shell: bash
@@ -682,11 +672,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Bazel and resolve image dependencies
-        timeout-minutes: 30
+      - name: Set up Bazel with APT downloads
         uses: ./.github/actions/setup-bazel-apt-cache
-        with:
-          preflight-targets: //cmd/maestro:maestro.image.index
 
       - name: Build Remediation Orchestrator image
         shell: bash
