@@ -61,6 +61,16 @@ func (cv *CodeValidator) Validate(code string) (*ValidateResult, error) {
 	for _, name := range cv.allowedTools {
 		tool := cv.registeredTools[name]
 		if tool != nil && tool.Name == name && tool.ToolType == ToolTypeExpression && tool.SourceHash == hashString {
+			// Normalization can equate different syntax; check the source that will execute.
+			snippet, err := starlarkutil.ParseCallSnippet(tool.Source)
+			if err != nil {
+				return nil, fmt.Errorf("invalid registered expression tool %q: %w", name, err)
+			}
+			if snippet.ModuleName == "" && snippet.FunctionName == "choose" {
+				if _, err := cv.validateChooseCall(snippet.Call); err != nil {
+					return nil, err
+				}
+			}
 			return &ValidateResult{Command: name, IsExpression: true, Expression: tool.Source}, nil
 		}
 	}

@@ -117,15 +117,38 @@ func TestAgentExecutesRegisteredExpressionWithParams(t *testing.T) {
 }
 
 func TestAgentChooseExpressionValidation(t *testing.T) {
-	const code = `choose("DONE", "done")`
-	tool, err := BuildRegisteredTool(ToolDefinition{Name: "finish", Source: code})
+	const source = `((choose("DONE", "done")))`
+	tool, err := BuildRegisteredTool(ToolDefinition{Name: "finish", Source: source})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, choices := range []map[string]string{nil, {"OTHER": "Other choice"}} {
-		if result, err := ValidateAgentCode(code, []string{"finish"}, map[string]*RegisteredTool{"finish": tool}, choices); err == nil {
-			t.Errorf("registered expression bypassed choice validation: %+v", result)
-		}
+	for _, tc := range []struct {
+		name    string
+		choices map[string]string
+		valid   bool
+	}{
+		{"missing choices", nil, false},
+		{"unlisted choice", map[string]string{"OTHER": "Other choice"}, false},
+		{"allowed choice", map[string]string{"DONE": "Done"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The singleton tuple normalizes to the registered parenthesized call.
+			for _, code := range []string{source, `(choose("DONE", "done"),)`} {
+				result, err := ValidateAgentCode(code, []string{"finish"}, map[string]*RegisteredTool{"finish": tool}, tc.choices)
+				if !tc.valid {
+					if err == nil {
+						t.Errorf("registered expression bypassed choice validation for %s: %+v", code, result)
+					}
+					continue
+				}
+				if err != nil {
+					t.Fatalf("valid registered choice rejected for %s: %v", code, err)
+				}
+				if result.Command != "finish" || !result.IsExpression || result.IsChooseCall || result.Expression != tool.Source {
+					t.Fatalf("registered choice lost its execution source or approval identity: %+v", result)
+				}
+			}
+		})
 	}
 }
 
