@@ -104,6 +104,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Test the APT download archive
+        run: python3 -B .github/scripts/bazel_apt_cache_test.py -v
+
       - name: Set up Bazel with APT downloads
         uses: ./.github/actions/setup-bazel-apt-cache
 

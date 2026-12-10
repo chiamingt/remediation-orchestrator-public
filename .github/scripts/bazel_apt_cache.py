@@ -134,10 +134,8 @@ def main():
             verify_archive(args.bazel, args.cache, scratch)
         else:
             for platform in PLATFORMS:
-                subprocess.run(
-                    resolve(args.bazel, args.cache, scratch / "seed", platform, TARGETS),
-                    check=True,
-                )
+                command = resolve(args.bazel, args.cache, scratch / "seed", platform, TARGETS)
+                subprocess.run(["bash", Path(__file__).with_name("retry_bazel.sh"), *command], check=True)
             lockfiles = [lock for directory in APT_LOCK_DIRS for lock in sorted(directory.glob("packages_*.lock.json"))]
             count = prepare_archive(args.cache, lockfiles)
             print(f"Prepared archive with {count} verified APT downloads", flush=True)
