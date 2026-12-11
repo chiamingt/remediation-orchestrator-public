@@ -489,7 +489,7 @@ func (mod *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.Star
 			[]scriptrt.Param{
 				{Name: "prompt", Doc: "The prompt describing what are you fixing/doing?"},
 				{Name: "choices", Doc: "The choices the agent can make before returning"},
-				{Name: "tools", Doc: "List of tools: [func1, func2] or [{tool: name, source: expr, approval_required: bool, read_only: bool}, ...]. Functions use default options. Dicts specify source (inline) or omit for registry. In remediation mode, approval_target_param=[module, key] is required for composite actions and must identify a string parameter used by the tool. A consequential tool may name a reviewed boolean read-only function as its precondition; a blocked check preserves the grant."},
+				{Name: "tools", Doc: "List of tools: [func1, func2] or [{tool: name, source: expr, approval_required: bool, read_only: bool}, ...]. Functions use default options. Dicts specify source (inline) or omit for registry. In remediation mode, approval_target_param=[module, key] identifies the non-sensitive string parameter to display for review. Declare it for composite actions and actions that use parent parameters. A consequential tool may name a reviewed boolean read-only function as its precondition; a blocked check preserves the grant."},
 				{Name: "tool_params", Doc: "Parameters available to tools via param() function"},
 				{Name: "label", Doc: "Label to identify this agent in the index", Optional: true, Default: "default"},
 				{Name: "debug_metadata", Doc: "Arbitrary key-value data stored alongside the agent run for later analysis", Optional: true, Default: map[string]interface{}(nil)},

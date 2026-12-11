@@ -132,14 +132,15 @@ func fixedArgument(expr syntax.Expr, params map[string]map[string]*scriptrt.Dura
 }
 
 type remediationPolicy struct {
-	grant      string
-	fixedCalls map[string]string
-	helpers    []RegisteredTool
+	grant        string
+	literalCalls map[string]string
+	helpers      []RegisteredTool
 }
 
 func newRemediationPolicy(args AgentWorkflowArgs, firstAttempt bool) (*remediationPolicy, error) {
-	p := &remediationPolicy{fixedCalls: make(map[string]string)}
+	p := &remediationPolicy{literalCalls: make(map[string]string)}
 	guards := make(map[string]bool)
+	var grantedTool *RegisteredTool
 	for _, tool := range args.Tools {
 		if tool.ReadOnly && !tool.ApprovalRequired && tool.ToolType == ToolTypeFunction {
 			p.helpers = append(p.helpers, tool)
@@ -148,8 +149,13 @@ func newRemediationPolicy(args AgentWorkflowArgs, firstAttempt bool) (*remediati
 		if tool.ReadOnly {
 			continue
 		}
-		if call, ok := fixedModuleCall(tool, args.ToolParams); ok {
-			p.fixedCalls[tool.Name] = call
+		// Only literal values already in the published definition may be rendered
+		// in an approval. Other parent inputs may be sensitive.
+		if call, ok := fixedModuleCall(tool, nil); ok {
+			p.literalCalls[tool.Name] = call
+		}
+		if _, exists := args.RemediationGrant[tool.Name]; exists {
+			grantedTool = &tool
 		}
 	}
 	for _, tool := range args.Tools {
@@ -162,8 +168,11 @@ func newRemediationPolicy(args AgentWorkflowArgs, firstAttempt bool) (*remediati
 	}
 	// A mismatched binding requires operator approval, even for the same tool name.
 	for name, source := range wfutil.Iterate(args.RemediationGrant) {
-		actual := p.fixedCalls[name]
-		if actual == "" {
+		if grantedTool == nil {
+			return nil, fmt.Errorf("remediation grant %q requires a registered consequential tool", name)
+		}
+		actual, ok := fixedModuleCall(*grantedTool, args.ToolParams)
+		if !ok {
 			return nil, fmt.Errorf("remediation grant %q requires a registered consequential tool with a fixed module call", name)
 		}
 		expected, ok := fixedModuleCall(RegisteredTool{ToolType: ToolTypeExpression, Source: source}, nil)

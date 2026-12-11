@@ -458,6 +458,7 @@ func TestDiagnosticWorkflowRejectsConflictingApproval(t *testing.T) {
 
 func TestRemediationWorkflowBoundCalls(t *testing.T) {
 	const scoped = `sample.update(param("scope","target"), state="ready")`
+	const wrapped = "def update_item():\n    return " + scoped
 	const otherTarget = `sample.update("other", state="ready")`
 	const otherState = `sample.update("item", state="held")`
 	const done = `choose("DONE","finished")`
@@ -469,13 +470,13 @@ func TestRemediationWorkflowBoundCalls(t *testing.T) {
 		vote, pendingAction, writes string
 	}{
 		{"grant wrapper", []string{"update_item()"}, "update_item", false, false, "", "", "item=ready"},
-		{"new proposal after dispatch", []string{"update_item()", "update_item()"}, "update_item", false, false, "deny", `sample.update("item", state="ready")`, "item=ready"},
-		{"error after dispatch", []string{"update_item()", "update_item()"}, "update_item", false, true, "deny", `sample.update("item", state="ready")`, "item=ready"},
-		{"stale grant for same tool", []string{"update_item()"}, "stale", false, false, "deny", `sample.update("item", state="ready")`, ""},
+		{"new proposal after dispatch", []string{"update_item()", "update_item()"}, "update_item", false, false, "deny", wrapped, "item=ready"},
+		{"error after dispatch", []string{"update_item()", "update_item()"}, "update_item", false, true, "deny", wrapped, "item=ready"},
+		{"stale grant for same tool", []string{"update_item()"}, "stale", false, false, "deny", wrapped, ""},
 		{"different target", []string{otherTarget, "update_item()"}, "update_item", false, false, "deny", otherTarget, "item=ready"},
 		{"different arguments", []string{otherState}, "update_item", false, false, "deny", otherState, ""},
 		{"operator approves", []string{otherTarget}, "", false, false, "approve", otherTarget, "other=ready"},
-		{"explicit approval on granted action", []string{"update_item()"}, "update_item", true, false, "deny", `sample.update("item", state="ready")`, ""},
+		{"explicit approval on granted action", []string{"update_item()"}, "update_item", true, false, "deny", wrapped, ""},
 		{"unlisted call", []string{`sample.update("unlisted","state")`}, "update_item", false, false, "", "", ""},
 		{"registered expression grant", []string{otherTarget}, "other", false, false, "", "", "other=ready"},
 	} {
@@ -499,7 +500,7 @@ func TestRemediationWorkflowBoundCalls(t *testing.T) {
 			if tc.fail {
 				f.writeErr = errors.New("write outcome unavailable")
 			}
-			f.args.Tools = []RegisteredTool{{Name: "update_item", ToolType: ToolTypeFunction, Source: "def update_item():\n    return " + scoped, ApprovalRequired: tc.explicit}, {Name: "read_status", ToolType: ToolTypeFunction, ReadOnly: true, Source: "def read_status():\n    return read_sample()"}}
+			f.args.Tools = []RegisteredTool{{Name: "update_item", ToolType: ToolTypeFunction, Source: wrapped, ApprovalTarget: "item", ApprovalRequired: tc.explicit}, {Name: "read_status", ToolType: ToolTypeFunction, ReadOnly: true, Source: "def read_status():\n    return read_sample()"}}
 			for _, def := range []ToolDefinition{{Name: "other", Source: otherTarget, remediation: true}, {Name: "another_state", Source: otherState, remediation: true}} {
 				tool, err := BuildRegisteredTool(def)
 				if err != nil {
@@ -510,7 +511,7 @@ func TestRemediationWorkflowBoundCalls(t *testing.T) {
 			if tc.vote != "" {
 				f.env.RegisterDelayedCallback(func() {
 					req := f.state().Pending
-					if req == nil || req.Action != tc.pendingAction {
+					if req == nil || req.Action != tc.pendingAction || (req.ToolName == "update_item" && req.Target != "item") {
 						t.Fatalf("pending=%+v, want action %q", req, tc.pendingAction)
 					}
 					f.vote("previous-call", "approve")
@@ -622,5 +623,28 @@ func TestRemediationHonorsRuntimeRestrictions(t *testing.T) {
 				t.Fatalf("denied=%t writes=%v result=%+v", denied, f.writes, r)
 			}
 		})
+	}
+}
+
+func TestRemediationApprovalExposesOnlySelectedParentTarget(t *testing.T) {
+	const code = `sample.update(param("scope","target"), param("scope","state"))`
+	f := newApprovalWorkflowFixture(t, code, `choose("DONE","finished")`)
+	f.args.ExecutionMode = remediationMode
+	f.args.ToolParams = wrapIntoDurableValues(map[string]map[string]any{"scope": {"target": "item", "state": "internal-value"}})
+	tool, err := BuildRegisteredTool(ToolDefinition{Name: "update", Source: code, remediation: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool.ApprovalTarget = "item"
+	f.args.Tools = []RegisteredTool{*tool}
+	f.env.RegisterDelayedCallback(func() {
+		req := f.state().Pending
+		if req == nil || req.Action != code || req.Target != "item" {
+			t.Fatalf("unexpected approval display: %+v", req)
+		}
+		f.vote(req.CallID, "deny")
+	}, time.Second)
+	if r := f.execute(); r.Choice != "DONE" || len(f.writes) != 0 {
+		t.Fatalf("result=%+v writes=%v", r, f.writes)
 	}
 }

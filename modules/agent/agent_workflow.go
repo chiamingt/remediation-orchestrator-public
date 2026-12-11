@@ -312,8 +312,8 @@ func (mod *Module) agentWorkflowImpl(ctx workflow.Context, args AgentWorkflowArg
 		}
 		if vErr == nil && remediation != nil && !validateResult.IsChooseCall {
 			tool := toolsMap[validateResult.Command]
-			if !tool.ReadOnly && remediation.fixedCalls[tool.Name] == "" && tool.ApprovalTarget == "" {
-				vErr = fmt.Errorf("tool %q requires a parent-bound approval target for its composite action", tool.Name)
+			if !tool.ReadOnly && remediation.literalCalls[tool.Name] == "" && tool.ApprovalTarget == "" {
+				vErr = fmt.Errorf("tool %q requires a parent-bound approval target for its action", tool.Name)
 			}
 		}
 		if vErr != nil {
@@ -341,7 +341,7 @@ func (mod *Module) agentWorkflowImpl(ctx workflow.Context, args AgentWorkflowArg
 				if remediation != nil {
 					tool := toolsMap[validateResult.Command]
 					needsApproval = tool.ApprovalRequired || (!tool.ReadOnly && (remediation.grant == "" || tool.Name != remediation.grant))
-					request.Action = remediation.fixedCalls[tool.Name]
+					request.Action = remediation.literalCalls[tool.Name]
 					if request.Action == "" {
 						request.Action = tool.Source
 						request.Target = tool.ApprovalTarget
