@@ -21,19 +21,28 @@ import (
 )
 
 func (mod *Module) extractCodeFromResponse(response string) string {
+	code, _ := extractStarlarkBlock(response)
+	return code
+}
+
+// extractStarlarkBlock preserves legacy extraction while reporting whether the
+// block has a complete, explicitly labeled fence for strict generation callers.
+func extractStarlarkBlock(response string) (string, bool) {
 	lines := strings.Split(response, "\n")
 	var codeLines []string
 	inCodeBlock := false
+	exactLabel := false
 
 	for _, line := range lines {
 		trimmedLine := strings.TrimSpace(line)
 
 		if !inCodeBlock && strings.HasPrefix(trimmedLine, "```starlark") {
 			inCodeBlock = true
+			exactLabel = trimmedLine == "```starlark"
 			continue
 		}
 		if inCodeBlock && strings.HasPrefix(trimmedLine, "```") {
-			break
+			return strings.Join(codeLines, "\n"), exactLabel && trimmedLine == "```"
 		}
 
 		if inCodeBlock {
@@ -41,11 +50,7 @@ func (mod *Module) extractCodeFromResponse(response string) string {
 		}
 	}
 
-	if len(codeLines) > 0 {
-		return strings.Join(codeLines, "\n")
-	}
-
-	return ""
+	return strings.Join(codeLines, "\n"), false
 }
 
 func (mod *Module) removeCodeBlockFromResponse(response string) string {
