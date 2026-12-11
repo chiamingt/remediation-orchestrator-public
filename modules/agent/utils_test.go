@@ -325,3 +325,14 @@ func TestBuildRegisteredTool_Validation(t *testing.T) {
 		})
 	}
 }
+
+func TestDiagnosticToolDefinitionsRejectMalformedPolicy(t *testing.T) {
+	for _, entry := range []map[string]any{
+		{"tool": "status", "read_only": "true"},
+		{"tool": "status", "read_only": true, "approval_required": "true"},
+	} {
+		if _, err := diagnosticToolDefinitions([]interface{}{entry}); err == nil {
+			t.Errorf("accepted malformed policy: %v", entry)
+		}
+	}
+}

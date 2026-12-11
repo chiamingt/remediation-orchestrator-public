@@ -36,6 +36,7 @@ import (
 )
 
 const (
+	diagnosticMode                      = "diagnostic"
 	ModuleName                          = workflownames.AgentModule
 	AgentWorkflowName                   = workflownames.AgentWorkflow
 	agentExecuteTimeoutResultVersionKey = "agent-execute-timeout-result"
@@ -90,6 +91,7 @@ func (cr *ChoiceResult) AttrNames() []string {
 
 // RegisteredTool represents a tool that can be invoked by the agent
 type RegisteredTool struct {
+	ReadOnly         bool                `json:"read_only,omitempty"`
 	Name             string              `json:"name"`
 	Docstring        string              `json:"docstring"`
 	ApprovalRequired bool                `json:"approval_required"`
@@ -110,6 +112,7 @@ type ToolDefinition struct {
 }
 
 type AgentWorkflowArgs struct {
+	ExecutionMode string                                       `json:"execution_mode,omitempty"`
 	InitialPrompt string                                       `json:"initial_prompt"`
 	Choices       map[string]string                            `json:"choices"`
 	Tools         []RegisteredTool                             `json:"tools"`       // All tools (inline + registry), pre-built and validated
@@ -477,17 +480,18 @@ func (mod *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.Star
 			[]scriptrt.Param{
 				{Name: "prompt", Doc: "The prompt describing what are you fixing/doing?"},
 				{Name: "choices", Doc: "The choices the agent can make before returning"},
-				{Name: "tools", Doc: "List of tools: [func1, func2] or [{tool: name, source: expr, approval_required: bool}, ...]. Functions use default options. Dicts specify source (inline) or omit for registry."},
+				{Name: "tools", Doc: "List of tools: [func1, func2] or [{tool: name, source: expr, approval_required: bool, read_only: bool}, ...]. Functions use default options. Dicts specify source (inline) or omit for registry."},
 				{Name: "tool_params", Doc: "Parameters available to tools via param() function"},
 				{Name: "label", Doc: "Label to identify this agent in the index", Optional: true, Default: "default"},
 				{Name: "debug_metadata", Doc: "Arbitrary key-value data stored alongside the agent run for later analysis", Optional: true, Default: map[string]interface{}(nil)},
 				{Name: "reflect_gaps", Doc: "If true, after the agent chooses, run a best-effort reflection pass that returns capability gaps (missing tools/commands/output enrichment) on result.reflection_gaps for the platform. Off by default. Adds an LLM call; never affects the decision.", Optional: true, Default: false},
 				{Name: "reflect_handoff", Doc: "If true, after the agent chooses, run a best-effort reflection pass that returns suggested next-step commands for a human on result.reflection_handoff (advisory only, never executed). Off by default.", Optional: true, Default: false},
+				{Name: "execution_mode", Doc: "Set to diagnostic to expose only explicitly reviewed read_only tools and honor each tool's approval_required setting. Upgrade all workers handling the run before opting in. Omit for existing tool behavior.", Optional: true, Default: ""},
 			},
 			[]scriptrt.Return{
 				{Name: "result", Doc: "The choice the agent made"},
 			},
-			func(ctx workflow.Context, prompt string, choices map[string]string, tools []interface{}, toolParams map[string]map[string]any, label string, debugMetadata map[string]interface{}, reflectGaps bool, reflectHandoff bool) (*AgentWorkflowResults, error) {
+			func(ctx workflow.Context, prompt string, choices map[string]string, tools []interface{}, toolParams map[string]map[string]any, label string, debugMetadata map[string]interface{}, reflectGaps bool, reflectHandoff bool, executionMode string) (*AgentWorkflowResults, error) {
 				timeoutResultVersion := workflow.GetVersion(ctx, agentExecuteTimeoutResultVersionKey, workflow.DefaultVersion, 1)
 				if label == "" {
 					label = "default"
@@ -507,6 +511,16 @@ func (mod *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.Star
 					loadedScripts = s.DependencyScriptsList()
 				}
 
+				if executionMode != "" && executionMode != diagnosticMode {
+					return &AgentWorkflowResults{Choice: "ERROR", Description: fmt.Sprintf("unknown agent execution mode %q", executionMode), TotalErrors: 1}, nil
+				}
+				if executionMode == diagnosticMode {
+					var err error
+					tools, err = diagnosticToolDefinitions(tools)
+					if err != nil {
+						return &AgentWorkflowResults{Choice: "ERROR", Description: err.Error(), TotalErrors: 1}, nil
+					}
+				}
 				allTools, err := buildAndValidateAllTools(tls, parentScript, loadedScripts, tools, toolParams)
 				if err != nil {
 					return &AgentWorkflowResults{
@@ -518,6 +532,11 @@ func (mod *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.Star
 					}, nil
 				}
 
+				if executionMode == diagnosticMode {
+					for i := range allTools {
+						allTools[i].ReadOnly = true
+					}
+				}
 				wrappedParams := wrapIntoDurableValues(toolParams)
 
 				workflowTimeout := mod.config.GetWorkflowTimeout(ctx)
@@ -532,6 +551,7 @@ func (mod *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.Star
 					},
 					mod.agentWorkflowName,
 					AgentWorkflowArgs{
+						ExecutionMode:       executionMode,
 						InitialPrompt:       prompt,
 						Choices:             choices,
 						Tools:               allTools,

@@ -53,8 +53,22 @@ func (mod *Module) agentWorkflowImpl(ctx workflow.Context, args AgentWorkflowArg
 
 	// Validation changes which commands are emitted; old histories need their original decisions.
 	validateCode := ValidateAgentCode
-	if workflow.GetVersion(ctx, agentCodeValidationVersionKey, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+	validationVersion := workflow.GetVersion(ctx, agentCodeValidationVersionKey, workflow.DefaultVersion, 1)
+	if validationVersion == workflow.DefaultVersion {
 		validateCode = validateAgentCodeLegacy
+	}
+
+	// The mode is frozen in the child input. Histories written before the field existed
+	// follow the original command path, including their original approval and validation versions.
+	if args.ExecutionMode != "" {
+		if args.ExecutionMode != diagnosticMode || validationVersion < 1 || approvalState.ProtocolVersion < 1 {
+			return &AgentWorkflowResults{Choice: "ERROR", Description: "unsupported agent execution policy or workflow version", TotalErrors: 1}
+		}
+		var err error
+		args.Tools, err = diagnosticTools(args.Tools)
+		if err != nil {
+			return &AgentWorkflowResults{Choice: "ERROR", Description: err.Error(), TotalErrors: 1}
+		}
 	}
 
 	workflowTimeout := mod.config.GetWorkflowTimeout(ctx)
@@ -166,6 +180,12 @@ func (mod *Module) agentWorkflowImpl(ctx workflow.Context, args AgentWorkflowArg
 		mod.recordChoiceMade(ctx, "ERROR", 0)
 		mod.recordCompletion(ctx, enableIndexing, wfID, runID, "ERROR", fmt.Sprintf("Failed to get require approval: %v", err), 1, workflowStartTime)
 		return &AgentWorkflowResults{Choice: "ERROR", Description: fmt.Sprintf("Failed to get require approval: %v", err), TotalErrors: 1, AgentLabel: agentLabel}
+	}
+
+	// Explicit tool approvals remain binding in diagnostic runs, including when
+	// existing runs in the same tenant use the global approval opt-out.
+	if args.ExecutionMode == diagnosticMode {
+		requireApproval = true
 	}
 
 	if enableIndexing {

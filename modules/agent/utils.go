@@ -314,6 +314,74 @@ type RegistryToolConfig struct {
 	ApprovalRequired bool
 }
 
+// diagnosticToolDefinitions selects trusted declarations before resolving registry sources
+// or checking parameters. Excluded tools need not be available to a diagnostic caller.
+func diagnosticToolDefinitions(tools []interface{}) ([]interface{}, error) {
+	var allowed []interface{}
+	for i, raw := range tools {
+		def, ok := raw.(map[string]any)
+		if !ok {
+			continue // Bare functions and names have no read-only declaration.
+		}
+		value, exists := def["read_only"]
+		if !exists {
+			continue
+		}
+		readOnly, ok := value.(bool)
+		if !ok {
+			return nil, fmt.Errorf("tool at index %d: read_only must be a boolean", i)
+		}
+		if readOnly {
+			if approval, exists := def["approval_required"]; exists {
+				if _, ok := approval.(bool); !ok {
+					return nil, fmt.Errorf("tool at index %d: approval_required must be a boolean", i)
+				}
+			}
+			allowed = append(allowed, raw)
+		}
+	}
+	return allowed, nil
+}
+
+// diagnosticTools is the child-side boundary used for preload, prompting and validation.
+func diagnosticTools(tools []RegisteredTool) ([]RegisteredTool, error) {
+	var allowed []RegisteredTool
+	names := make(map[string]bool)
+	approvalByCall := make(map[string]bool)
+	for _, tool := range tools {
+		if !tool.ReadOnly {
+			continue
+		}
+		if names[tool.Name] || tool.Name == "choose" || tool.Name == "param" {
+			return nil, fmt.Errorf("ambiguous diagnostic tool name %q", tool.Name)
+		}
+		names[tool.Name] = true
+		var call string
+		switch tool.ToolType {
+		case ToolTypeFunction:
+			// A default parameter can execute code when the REPL defines the function,
+			// before the call-bound approval check. Only preload inert definitions.
+			fn, err := starlarkutil.ParseFunction(tool.Source)
+			if err != nil || fn.Name != tool.Name || len(fn.File.Stmts[0].(*syntax.DefStmt).Params) != 0 {
+				return nil, fmt.Errorf("diagnostic tool %q must define a single matching function without parameters", tool.Name)
+			}
+			call = tool.Name + "()"
+		case ToolTypeExpression:
+			call = starlarkutil.NormalizeExpression(tool.Source)
+		default:
+			return nil, fmt.Errorf("unknown diagnostic tool type %q", tool.ToolType)
+		}
+		// Expression tools are resolved before function tools. Identical calls must
+		// require the same approval regardless of which registration matches first.
+		if required, exists := approvalByCall[call]; exists && required != tool.ApprovalRequired {
+			return nil, fmt.Errorf("conflicting approval requirements for diagnostic tool %q", tool.Name)
+		}
+		approvalByCall[call] = tool.ApprovalRequired
+		allowed = append(allowed, tool)
+	}
+	return allowed, nil
+}
+
 // buildAndValidateAllTools builds and validates all tools (inline + registry)
 func buildAndValidateAllTools(tls *scriptrt.ThreadLocalStorage, parentScript *scriptrt.Script, loadedScripts []*scriptrt.Script, tools []interface{}, toolParams map[string]map[string]any) ([]RegisteredTool, error) {
 	if len(tools) == 0 {

@@ -6,6 +6,7 @@ package agent
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,22 +32,35 @@ type queriedApprovalState struct {
 }
 
 type approvalWorkflowFixture struct {
-	t       *testing.T
-	env     *testsuite.TestWorkflowEnvironment
-	mod     *Module
-	args    AgentWorkflowArgs
-	effects int
+	t                *testing.T
+	env              *testsuite.TestWorkflowEnvironment
+	mod              *Module
+	args             AgentWorkflowArgs
+	effects          int
+	reads            int
+	diagnosticOutput string
+	systemPrompt     string
+	afterRead        string
 }
 
 func newApprovalWorkflowFixture(t *testing.T, codes ...string) *approvalWorkflowFixture {
 	t.Helper()
 	f := &approvalWorkflowFixture{t: t, env: (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()}
 	rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(scriptrt.WithBuiltin(scriptrt.ModuleFunc("effect counter", func(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDict {
-		return scriptrt.StarDict{"effect": scriptrt.MakeStarFn("Count actual tool executions", nil, nil, func(_ workflow.Context) error { f.effects++; return nil })}
+		return scriptrt.StarDict{
+			"effect":      scriptrt.MakeStarFn("Count actual tool executions", nil, nil, func(_ workflow.Context) error { f.effects++; return nil }),
+			"read_sample": scriptrt.MakeStarFn("Return diagnostic output", nil, nil, func(_ workflow.Context) (string, error) { f.reads++; return f.diagnosticOutput, nil }),
+		}
 	}))))
 	f.mod = &Module{config: ModuleConfig{MaxIterations: len(codes), RequireApproval: true, WorkflowTimeout: 10 * time.Minute}, runtime: rt}
 	generate := func(_ context.Context, args generateCodeArgs) (*generateCodeResult, error) {
 		iteration := (len(args.Messages) - 2) / 2
+		switch iteration {
+		case 0:
+			f.systemPrompt = args.Messages[0].Content
+		case 1:
+			f.afterRead = args.Messages[len(args.Messages)-1].Content
+		}
 		return &generateCodeResult{StarlarkCode: codes[iteration]}, nil
 	}
 	f.mod.generateCode = temporalutil.NewExecuteActivityFunc(ModuleName, "approval_test_generate", generate, temporalutil.DefaultFastTimeout)
@@ -300,5 +314,124 @@ func TestAgentCallApprovalDeadlineAfterGenerationBlocksExemptAndChoose(t *testin
 				t.Fatalf("result=%+v effects=%d", result, f.effects)
 			}
 		})
+	}
+}
+
+func TestDiagnosticWorkflowObservableEffects(t *testing.T) {
+	const done = `choose("DONE", "diagnosis complete")`
+	for _, tc := range []struct {
+		name, output, proposal string
+	}{
+		{"read only", "sample available", ""},
+		{"unclassified function", "sample available", "update_sample()"},
+		{"second unclassified function", "sample unavailable", "clear_sample()"},
+		{"unregistered function", "sample unavailable", "effect()"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			codes := []string{"read_diagnostics()"}
+			if tc.proposal != "" {
+				codes = append(codes, tc.proposal)
+			}
+			f := newApprovalWorkflowFixture(t, append(codes, done)...)
+			f.diagnosticOutput = tc.output
+			f.args.ExecutionMode = diagnosticMode
+			f.mod.config.RequireApproval = false
+			f.args.Tools = []RegisteredTool{
+				{Name: "read_diagnostics", ToolType: ToolTypeFunction, ReadOnly: true, Source: "def read_diagnostics():\n    return read_sample()"},
+				{Name: "update_sample", ToolType: ToolTypeFunction, Source: "def update_sample():\n    effect()"},
+				{Name: "clear_sample", ToolType: ToolTypeFunction, Source: "def clear_sample():\n    effect()"},
+			}
+			r := f.execute()
+			if !strings.Contains(f.afterRead, tc.output) || strings.Contains(f.systemPrompt, "update_sample") || strings.Contains(f.systemPrompt, "clear_sample") {
+				t.Fatalf("unexpected model inputs: system=%q after read=%q", f.systemPrompt, f.afterRead)
+			}
+			wantErrors := len(codes) - 1
+			if r.Choice != "DONE" || r.TotalErrors != wantErrors || f.effects != 0 || f.reads != 1 {
+				t.Fatalf("result=%+v mutations=%d reads=%d", r, f.effects, f.reads)
+			}
+		})
+	}
+}
+
+func TestDiagnosticWorkflowRequiresExplicitReadApproval(t *testing.T) {
+	for _, decision := range []string{"approve", "deny"} {
+		t.Run(decision, func(t *testing.T) {
+			f := newApprovalWorkflowFixture(t, "read_diagnostics()", `choose("DONE","finished")`)
+			f.mod.config.RequireApproval = false
+			f.args.ExecutionMode = diagnosticMode
+			f.args.Tools = []RegisteredTool{{Name: "read_diagnostics", ToolType: ToolTypeFunction, ReadOnly: true, ApprovalRequired: true, Source: "def read_diagnostics():\n    return read_sample()"}}
+			f.env.RegisterDelayedCallback(func() {
+				pending := f.state().Pending
+				if pending == nil || pending.ToolName != "read_diagnostics" || f.reads != 0 {
+					t.Fatalf("pending=%+v reads=%d", pending, f.reads)
+				}
+				f.vote(pending.CallID, decision)
+			}, time.Second)
+			r := f.execute()
+			want := 0
+			if decision == "approve" {
+				want = 1
+			}
+			if r.Choice != "DONE" || f.reads != want || f.effects != 0 {
+				t.Fatalf("result=%+v reads=%d mutations=%d", r, f.reads, f.effects)
+			}
+		})
+	}
+}
+
+func TestDiagnosticWorkflowDeniesPreloadEffects(t *testing.T) {
+	f := newApprovalWorkflowFixture(t, `choose("DONE","finished")`)
+	f.args.ExecutionMode = diagnosticMode
+	f.args.Tools = []RegisteredTool{{Name: "sample", ToolType: ToolTypeFunction, ReadOnly: true, ApprovalRequired: true, Source: "def sample(value=effect()):\n    return value"}}
+	if r := f.execute(); r.Choice != "ERROR" || f.effects != 0 {
+		t.Fatalf("result=%+v mutations=%d", r, f.effects)
+	}
+}
+
+func TestDiagnosticInputFailsClosed(t *testing.T) {
+	for _, tc := range []struct{ name, mode, legacyVersion string }{
+		{"unknown mode", "misspelled", ""},
+		{"legacy validator", diagnosticMode, agentCodeValidationVersionKey},
+		{"legacy approval", diagnosticMode, agentCallApprovalVersionKey},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newApprovalWorkflowFixture(t, "act()")
+			f.args.ExecutionMode = tc.mode
+			if tc.legacyVersion != "" {
+				f.env.OnGetVersion(tc.legacyVersion, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
+			r := f.execute()
+			if r.Choice != "ERROR" || f.effects != 0 || f.systemPrompt != "" {
+				t.Fatalf("result=%+v mutations=%d prompt=%q", r, f.effects, f.systemPrompt)
+			}
+		})
+	}
+}
+
+func TestDiagnosticWorkflowDoesNotLoadExcludedHelper(t *testing.T) {
+	f := newApprovalWorkflowFixture(t, "read_diagnostics()", `choose("DONE", "finished")`)
+	f.args.ExecutionMode = diagnosticMode
+	f.args.Tools = []RegisteredTool{
+		{Name: "read_diagnostics", ToolType: ToolTypeFunction, ReadOnly: true, Source: "def read_diagnostics():\n    return excluded_helper()"},
+		{Name: "excluded_helper", ToolType: ToolTypeFunction, Source: "def excluded_helper():\n    effect()"},
+	}
+	result := f.execute()
+	if f.effects != 0 || result.TotalErrors == 0 {
+		t.Fatalf("result=%+v mutations=%d", result, f.effects)
+	}
+}
+
+func TestDiagnosticWorkflowRejectsConflictingApproval(t *testing.T) {
+	f := newApprovalWorkflowFixture(t, "act()", `choose("DONE", "finished")`)
+	f.args.ExecutionMode = diagnosticMode
+	f.args.Tools[0].ReadOnly = true
+	alias, err := BuildRegisteredTool(ToolDefinition{Name: "alias", Source: "act()"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	alias.ReadOnly = true
+	f.args.Tools = append(f.args.Tools, *alias)
+	if r := f.execute(); r.Choice != "ERROR" || f.effects != 0 {
+		t.Fatalf("result=%+v mutations=%d", r, f.effects)
 	}
 }
