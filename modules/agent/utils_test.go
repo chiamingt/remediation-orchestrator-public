@@ -336,3 +336,34 @@ func TestDiagnosticToolDefinitionsRejectMalformedPolicy(t *testing.T) {
 		}
 	}
 }
+
+func TestRemediationGrantIsScopedToOneWorkflowAttempt(t *testing.T) {
+	const call = `sample.update("item", -1)`
+	args := AgentWorkflowArgs{Tools: []RegisteredTool{{Name: "update", ToolType: ToolTypeExpression, Source: call}}, RemediationGrant: map[string]string{"update": call}}
+	for _, first := range []bool{true, false} {
+		p, err := newRemediationPolicy(args, first)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (p.grant != "") != first {
+			t.Fatalf("first attempt=%t, grant=%q", first, p.grant)
+		}
+	}
+	args.RemediationGrant["second"] = call
+	if _, err := newRemediationPolicy(args, true); err == nil {
+		t.Fatal("accepted multiple grants")
+	}
+}
+
+func TestRemediationPolicyRequiresIndependentPreflight(t *testing.T) {
+	for _, guard := range []RegisteredTool{
+		{Name: "guard", ToolType: ToolTypeFunction},
+		{Name: "guard", ToolType: ToolTypeFunction, ReadOnly: true, ApprovalRequired: true},
+		{Name: "guard", ToolType: ToolTypeFunction, ReadOnly: true, Precondition: "guard"},
+	} {
+		args := AgentWorkflowArgs{Tools: []RegisteredTool{guard, {Name: "action", Precondition: "guard"}}}
+		if _, err := newRemediationPolicy(args, true); err == nil {
+			t.Fatalf("accepted invalid precondition: %+v", guard)
+		}
+	}
+}

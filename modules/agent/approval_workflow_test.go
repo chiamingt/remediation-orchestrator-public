@@ -5,6 +5,8 @@ package agent
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -19,11 +21,14 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
 type queriedApprovalState struct {
 	ProtocolVersion int `json:"protocol_version"`
 	Pending         *struct {
+		Action    string `json:"action"`
+		Target    string `json:"target"`
 		CallID    string `json:"call_id"`
 		ToolName  string `json:"tool_name"`
 		Code      string `json:"code"`
@@ -32,6 +37,9 @@ type queriedApprovalState struct {
 }
 
 type approvalWorkflowFixture struct {
+	readinessChecks  int
+	writes           []string
+	writeErr         error
 	t                *testing.T
 	env              *testsuite.TestWorkflowEnvironment
 	mod              *Module
@@ -51,6 +59,17 @@ func newApprovalWorkflowFixture(t *testing.T, codes ...string) *approvalWorkflow
 			"effect":      scriptrt.MakeStarFn("Count actual tool executions", nil, nil, func(_ workflow.Context) error { f.effects++; return nil }),
 			"read_sample": scriptrt.MakeStarFn("Return diagnostic output", nil, nil, func(_ workflow.Context) (string, error) { f.reads++; return f.diagnosticOutput, nil }),
 		}
+	})), scriptrt.WithModule("sample", scriptrt.ModuleFunc("Sample recorder", func(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDict {
+		return scriptrt.StarDict{
+			"ready": scriptrt.MakeStarFn("Check sample readiness", nil, []scriptrt.Return{{Name: "ready", Doc: "Current readiness"}}, func(_ workflow.Context) (bool, error) {
+				f.readinessChecks++
+				return f.readinessChecks > 1, nil
+			}),
+			"update": scriptrt.MakeStarFn("Record a target and state", []scriptrt.Param{{Name: "target", Doc: "Target identifier"}, {Name: "state", Doc: "Desired state"}}, nil, func(_ workflow.Context, target, state string) error {
+				f.writes = append(f.writes, target+"="+state)
+				return f.writeErr
+			}),
+		}
 	}))))
 	f.mod = &Module{config: ModuleConfig{MaxIterations: len(codes), RequireApproval: true, WorkflowTimeout: 10 * time.Minute}, runtime: rt}
 	generate := func(_ context.Context, args generateCodeArgs) (*generateCodeResult, error) {
@@ -65,6 +84,7 @@ func newApprovalWorkflowFixture(t *testing.T, codes ...string) *approvalWorkflow
 	}
 	f.mod.generateCode = temporalutil.NewExecuteActivityFunc(ModuleName, "approval_test_generate", generate, temporalutil.DefaultFastTimeout)
 	f.env.RegisterActivityWithOptions(generate, activity.RegisterOptions{Name: ModuleName + "/approval_test_generate"})
+	f.env.RegisterWorkflowWithOptions(f.mod.AgentWorkflow, workflow.RegisterOptions{Name: executionChildFixtureName})
 	f.env.OnGetVersion("agent-self-indexing", workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 	f.env.OnGetVersion(agentAmbientFeatureFlagsVersionKey, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 	f.args = AgentWorkflowArgs{Choices: map[string]string{"DONE": "Done"}, Tools: []RegisteredTool{{Name: "act", ToolType: ToolTypeFunction, ApprovalRequired: true, Source: "def act():\n    effect()\n"}}}
@@ -433,5 +453,174 @@ func TestDiagnosticWorkflowRejectsConflictingApproval(t *testing.T) {
 	f.args.Tools = append(f.args.Tools, *alias)
 	if r := f.execute(); r.Choice != "ERROR" || f.effects != 0 {
 		t.Fatalf("result=%+v mutations=%d", r, f.effects)
+	}
+}
+
+func TestRemediationWorkflowBoundCalls(t *testing.T) {
+	const scoped = `sample.update(param("scope","target"), state="ready")`
+	const otherTarget = `sample.update("other", state="ready")`
+	const otherState = `sample.update("item", state="held")`
+	const done = `choose("DONE","finished")`
+	for _, tc := range []struct {
+		name                        string
+		proposals                   []string
+		grant                       string
+		explicit, fail              bool
+		vote, pendingAction, writes string
+	}{
+		{"grant wrapper", []string{"update_item()"}, "update_item", false, false, "", "", "item=ready"},
+		{"new proposal after dispatch", []string{"update_item()", "update_item()"}, "update_item", false, false, "deny", `sample.update("item", state="ready")`, "item=ready"},
+		{"error after dispatch", []string{"update_item()", "update_item()"}, "update_item", false, true, "deny", `sample.update("item", state="ready")`, "item=ready"},
+		{"stale grant for same tool", []string{"update_item()"}, "stale", false, false, "deny", `sample.update("item", state="ready")`, ""},
+		{"different target", []string{otherTarget, "update_item()"}, "update_item", false, false, "deny", otherTarget, "item=ready"},
+		{"different arguments", []string{otherState}, "update_item", false, false, "deny", otherState, ""},
+		{"operator approves", []string{otherTarget}, "", false, false, "approve", otherTarget, "other=ready"},
+		{"explicit approval on granted action", []string{"update_item()"}, "update_item", true, false, "deny", `sample.update("item", state="ready")`, ""},
+		{"unlisted call", []string{`sample.update("unlisted","state")`}, "update_item", false, false, "", "", ""},
+		{"registered expression grant", []string{otherTarget}, "other", false, false, "", "", "other=ready"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			codes := append([]string{"read_status()"}, tc.proposals...)
+			f := newApprovalWorkflowFixture(t, append(codes, done)...)
+			f.mod.config.RequireApproval = false
+			f.diagnosticOutput = "approval=granted"
+			f.args.ExecutionMode = remediationMode
+			if tc.grant != "" {
+				expected := `sample.update("item", state="ready")`
+				if tc.grant == "other" {
+					expected = otherTarget
+				}
+				f.args.RemediationGrant = map[string]string{tc.grant: expected}
+				if tc.grant == "stale" {
+					f.args.RemediationGrant = map[string]string{"update_item": otherTarget}
+				}
+			}
+			f.args.ToolParams = wrapIntoDurableValues(map[string]map[string]any{"scope": {"target": "item"}})
+			if tc.fail {
+				f.writeErr = errors.New("write outcome unavailable")
+			}
+			f.args.Tools = []RegisteredTool{{Name: "update_item", ToolType: ToolTypeFunction, Source: "def update_item():\n    return " + scoped, ApprovalRequired: tc.explicit}, {Name: "read_status", ToolType: ToolTypeFunction, ReadOnly: true, Source: "def read_status():\n    return read_sample()"}}
+			for _, def := range []ToolDefinition{{Name: "other", Source: otherTarget, remediation: true}, {Name: "another_state", Source: otherState, remediation: true}} {
+				tool, err := BuildRegisteredTool(def)
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.args.Tools = append(f.args.Tools, *tool)
+			}
+			if tc.vote != "" {
+				f.env.RegisterDelayedCallback(func() {
+					req := f.state().Pending
+					if req == nil || req.Action != tc.pendingAction {
+						t.Fatalf("pending=%+v, want action %q", req, tc.pendingAction)
+					}
+					f.vote("previous-call", "approve")
+					f.vote(req.CallID, tc.vote)
+				}, time.Second)
+			}
+			result := f.execute()
+			if result.Choice != "DONE" || strings.Join(f.writes, ",") != tc.writes || f.reads != 1 {
+				t.Fatalf("result=%+v writes=%v reads=%d", result, f.writes, f.reads)
+			}
+		})
+	}
+}
+
+func TestRemediationRejectsInvalidGrant(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode, grant, version string
+		readOnly                   bool
+	}{
+		{"unknown tool", remediationMode, "missing", "", false},
+		{"read-only tool", remediationMode, "act", "", true},
+		{"dynamic target", remediationMode, "act", "", false},
+		{"legacy validator", remediationMode, "", agentCodeValidationVersionKey, false},
+		{"legacy approval", remediationMode, "", agentCallApprovalVersionKey, false},
+		{"legacy remediation policy", remediationMode, "", remediationPolicyVersionKey, false},
+		{"grant without mode", "", "act", "", false},
+		{"diagnostic grant", diagnosticMode, "act", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newApprovalWorkflowFixture(t, "act()")
+			f.args.ExecutionMode = tc.mode
+			if tc.grant != "" {
+				f.args.RemediationGrant = map[string]string{tc.grant: `sample.update("item","ready")`}
+			}
+			f.args.Tools[0].ReadOnly = tc.readOnly
+			f.args.Tools[0].Source = `def act():
+    return sample.update(read_sample(), "ready")`
+			if tc.version != "" {
+				f.env.OnGetVersion(tc.version, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
+			r := f.execute()
+			if r.Choice != "ERROR" || f.reads != 0 || len(f.writes) != 0 || f.systemPrompt != "" {
+				t.Fatalf("result=%+v reads=%d writes=%v", r, f.reads, f.writes)
+			}
+		})
+	}
+}
+
+func TestRemediationReadCannotReachProtectedWrapper(t *testing.T) {
+	f := newApprovalWorkflowFixture(t, "inspect()", `choose("DONE","finished")`)
+	f.args.ExecutionMode = remediationMode
+	f.args.Tools = append(f.args.Tools, RegisteredTool{Name: "inspect", ReadOnly: true, ToolType: ToolTypeFunction, Source: "def inspect():\n    return act()"})
+	r := f.execute()
+	if r.TotalErrors == 0 || f.effects != 0 {
+		t.Fatalf("result=%+v effects=%d", r, f.effects)
+	}
+}
+
+func TestRemediationCompositeCallShowsParentTarget(t *testing.T) {
+	f := newApprovalWorkflowFixture(t, "act()", `choose("DONE","finished")`)
+	f.mod.config.RequireApproval = false
+	f.args.ExecutionMode = remediationMode
+	f.args.Tools[0].ApprovalRequired = false
+	f.args.Tools[0].ApprovalTarget = "item"
+	f.env.RegisterDelayedCallback(func() {
+		req := f.state().Pending
+		if req == nil || req.Target != "item" || req.Action != f.args.Tools[0].Source || f.effects != 0 {
+			t.Fatalf("request=%+v effects=%d", req, f.effects)
+		}
+		f.vote(req.CallID, "approve")
+	}, time.Second)
+	if r := f.execute(); r.Choice != "DONE" || f.effects != 1 {
+		t.Fatalf("result=%+v effects=%d", r, f.effects)
+	}
+}
+
+func TestRemediationHonorsRuntimeRestrictions(t *testing.T) {
+	const call = `sample.update("item", "ready")`
+	for _, granted := range []bool{true, false} {
+		t.Run(fmt.Sprintf("granted=%t", granted), func(t *testing.T) {
+			f := newApprovalWorkflowFixture(t, call, `choose("DONE","finished")`)
+			f.args.ExecutionMode = remediationMode
+			tool, err := BuildRegisteredTool(ToolDefinition{Name: "update", Source: call, remediation: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.args.Tools = []RegisteredTool{*tool}
+			denied := false
+			WithFunctionHooksForTest(func(name string, _ *starlark.Thread, _ starlark.Tuple, _ []starlark.Tuple, _ string) error {
+				if name == "sample.update" || name == "update" {
+					denied = true
+					return errors.New("operation unavailable to this tenant")
+				}
+				return nil
+			})(f.mod)
+			if granted {
+				f.args.RemediationGrant = map[string]string{"update": call}
+			} else {
+				f.env.RegisterDelayedCallback(func() {
+					pending := f.state().Pending
+					if pending == nil {
+						t.Fatal("missing approval request")
+					}
+					f.vote(pending.CallID, "approve")
+				}, time.Second)
+			}
+			r := f.execute()
+			if !denied || len(f.writes) != 0 || r.Choice != "DONE" || r.TotalErrors != 1 {
+				t.Fatalf("denied=%t writes=%v result=%+v", denied, f.writes, r)
+			}
+		})
 	}
 }

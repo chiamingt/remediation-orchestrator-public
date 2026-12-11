@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -196,6 +197,9 @@ func BuildRegisteredTool(toolDef ToolDefinition) (*RegisteredTool, error) {
 	if err == nil {
 		// Successfully parsed as a function
 		// Validate that the function is arg-free
+		if toolDef.remediation && funcInfo.Name != toolDef.Name {
+			return nil, fmt.Errorf("tool %q defines a different function", toolDef.Name)
+		}
 		if len(funcInfo.Params) > 0 {
 			return nil, fmt.Errorf("tool %q must be arg-free", funcInfo.Name)
 		}
@@ -215,6 +219,8 @@ func BuildRegisteredTool(toolDef ToolDefinition) (*RegisteredTool, error) {
 			Name:             funcInfo.Name,
 			Docstring:        funcInfo.Docstring,
 			ApprovalRequired: toolDef.ApprovalRequired,
+			ReadOnly:         toolDef.readOnly,
+			Precondition:     toolDef.precondition,
 			Source:           toolDef.Source,
 			SourceHash:       hashStr,
 			RequiredParams:   requiredParams,
@@ -239,11 +245,17 @@ func BuildRegisteredTool(toolDef ToolDefinition) (*RegisteredTool, error) {
 	normalizedHash := sha256.Sum256([]byte(snippet.ExprString))
 	normalizedHashStr := hex.EncodeToString(normalizedHash[:])
 
+	source := snippet.ExprString
+	if toolDef.remediation {
+		source = trimmed // Execute the parent-authored expression, including tuple syntax.
+	}
 	return &RegisteredTool{
 		Name:             toolDef.Name,
 		Docstring:        snippet.Docstring,
 		ApprovalRequired: toolDef.ApprovalRequired,
-		Source:           snippet.ExprString,
+		ReadOnly:         toolDef.readOnly,
+		Precondition:     toolDef.precondition,
+		Source:           source,
 		SourceHash:       normalizedHashStr,
 		RequiredParams:   requiredParams,
 		ToolType:         ToolTypeExpression,
@@ -298,6 +310,13 @@ func buildAndValidateTools(toolDefs []ToolDefinition, toolParams map[string]map[
 		if err != nil {
 			return nil, fmt.Errorf("failed to build tool %s: %w", toolDef.Name, err)
 		}
+		if ref := toolDef.approvalTargetParam; ref != [2]string{} {
+			target, ok := toolParams[ref[0]][ref[1]].(string)
+			if !ok || strings.TrimSpace(target) == "" || !slices.Contains(tool.RequiredParams[ref[0]], ref[1]) {
+				return nil, fmt.Errorf("tool %q: approval target must reference a non-empty string parameter used by the action", tool.Name)
+			}
+			tool.ApprovalTarget = target
+		}
 		registeredTools = append(registeredTools, *tool)
 	}
 
@@ -343,17 +362,17 @@ func diagnosticToolDefinitions(tools []interface{}) ([]interface{}, error) {
 	return allowed, nil
 }
 
-// diagnosticTools is the child-side boundary used for preload, prompting and validation.
-func diagnosticTools(tools []RegisteredTool) ([]RegisteredTool, error) {
+// policyTools is the child-side boundary used for preload, prompting and validation.
+func policyTools(tools []RegisteredTool, mode string) ([]RegisteredTool, error) {
 	var allowed []RegisteredTool
 	names := make(map[string]bool)
 	approvalByCall := make(map[string]bool)
 	for _, tool := range tools {
-		if !tool.ReadOnly {
+		if mode == diagnosticMode && !tool.ReadOnly {
 			continue
 		}
-		if names[tool.Name] || tool.Name == "choose" || tool.Name == "param" {
-			return nil, fmt.Errorf("ambiguous diagnostic tool name %q", tool.Name)
+		if (mode == remediationMode && tool.Name == "") || names[tool.Name] || tool.Name == "choose" || tool.Name == "param" {
+			return nil, fmt.Errorf("ambiguous %s tool name %q", mode, tool.Name)
 		}
 		names[tool.Name] = true
 		var call string
@@ -363,18 +382,23 @@ func diagnosticTools(tools []RegisteredTool) ([]RegisteredTool, error) {
 			// before the call-bound approval check. Only preload inert definitions.
 			fn, err := starlarkutil.ParseFunction(tool.Source)
 			if err != nil || fn.Name != tool.Name || len(fn.File.Stmts[0].(*syntax.DefStmt).Params) != 0 {
-				return nil, fmt.Errorf("diagnostic tool %q must define a single matching function without parameters", tool.Name)
+				return nil, fmt.Errorf("%s tool %q must define a single matching function without parameters", mode, tool.Name)
 			}
 			call = tool.Name + "()"
 		case ToolTypeExpression:
 			call = starlarkutil.NormalizeExpression(tool.Source)
 		default:
-			return nil, fmt.Errorf("unknown diagnostic tool type %q", tool.ToolType)
+			return nil, fmt.Errorf("unknown %s tool type %q", mode, tool.ToolType)
 		}
 		// Expression tools are resolved before function tools. Identical calls must
 		// require the same approval regardless of which registration matches first.
-		if required, exists := approvalByCall[call]; exists && required != tool.ApprovalRequired {
-			return nil, fmt.Errorf("conflicting approval requirements for diagnostic tool %q", tool.Name)
+		if required, exists := approvalByCall[call]; exists {
+			if mode == remediationMode {
+				return nil, fmt.Errorf("ambiguous remediation call for tool %q", tool.Name)
+			}
+			if required != tool.ApprovalRequired {
+				return nil, fmt.Errorf("conflicting approval requirements for %s tool %q", mode, tool.Name)
+			}
 		}
 		approvalByCall[call] = tool.ApprovalRequired
 		allowed = append(allowed, tool)
@@ -383,7 +407,7 @@ func diagnosticTools(tools []RegisteredTool) ([]RegisteredTool, error) {
 }
 
 // buildAndValidateAllTools builds and validates all tools (inline + registry)
-func buildAndValidateAllTools(tls *scriptrt.ThreadLocalStorage, parentScript *scriptrt.Script, loadedScripts []*scriptrt.Script, tools []interface{}, toolParams map[string]map[string]any) ([]RegisteredTool, error) {
+func buildAndValidateAllTools(tls *scriptrt.ThreadLocalStorage, parentScript *scriptrt.Script, loadedScripts []*scriptrt.Script, tools []interface{}, toolParams map[string]map[string]any, remediation bool) ([]RegisteredTool, error) {
 	if len(tools) == 0 {
 		return nil, nil
 	}
@@ -391,31 +415,22 @@ func buildAndValidateAllTools(tls *scriptrt.ThreadLocalStorage, parentScript *sc
 	// Collect all tool definitions (inline + registry)
 	var allToolDefs []ToolDefinition
 	seenNames := make(map[string]bool) // Track duplicates
-	type registryReq struct {
-		name             string
-		approvalRequired bool
-	}
-	registryReqs := make([]registryReq, 0, len(tools))
+	var registryReqs []ToolDefinition
 
 	for i, item := range tools {
-		var toolName string
-		var approvalRequired bool
-		var source string
+		def := ToolDefinition{remediation: remediation}
 		var hasSource bool
 
 		switch v := item.(type) {
 		case string:
-			toolName = v
-			approvalRequired = false
+			def.Name = v
 
 		case *starlark.Function:
-			toolName = v.Name()
-			approvalRequired = false
+			def.Name = v.Name()
 
 		case starlark.Value:
 			if fn, ok := v.(*starlark.Function); ok {
-				toolName = fn.Name()
-				approvalRequired = false
+				def.Name = fn.Name()
 			} else {
 				return nil, fmt.Errorf("invalid tool at index %d: expected string, function, or dict, got starlark.Value of type %T", i, v)
 			}
@@ -428,16 +443,16 @@ func buildAndValidateAllTools(tls *scriptrt.ThreadLocalStorage, parentScript *sc
 
 			// Handle both string and *starlark.Function as tool name
 			if fn, ok := nameVal.(*starlark.Function); ok {
-				toolName = fn.Name()
+				def.Name = fn.Name()
 			} else if name, ok := nameVal.(string); ok {
-				toolName = name
+				def.Name = name
 			} else {
 				return nil, fmt.Errorf("tool dict at index %d has invalid 'tool' value: expected string or function, got %T", i, nameVal)
 			}
 
 			// Extract source if present (inline tool)
 			if sourceVal, hasSourceVal := v["source"]; hasSourceVal {
-				source, hasSource = sourceVal.(string)
+				def.Source, hasSource = sourceVal.(string)
 				if !hasSource {
 					return nil, fmt.Errorf("tool dict at index %d has non-string 'source' value: %T", i, sourceVal)
 				}
@@ -446,7 +461,37 @@ func buildAndValidateAllTools(tls *scriptrt.ThreadLocalStorage, parentScript *sc
 			// Extract approval_required
 			if approvalVal, hasApproval := v["approval_required"]; hasApproval {
 				if approvalBool, ok := approvalVal.(bool); ok {
-					approvalRequired = approvalBool
+					def.ApprovalRequired = approvalBool
+				}
+			}
+
+			if remediation {
+				for _, key := range []string{"read_only", "approval_required"} {
+					if value, found := v[key]; found {
+						if _, ok := value.(bool); !ok {
+							return nil, fmt.Errorf("tool %q: %s must be a boolean", def.Name, key)
+						}
+					}
+				}
+				def.readOnly, _ = v["read_only"].(bool)
+				if ref, found := v["approval_target_param"]; found {
+					keys, ok := ref.([]any)
+					if !ok || len(keys) != 2 {
+						return nil, fmt.Errorf("tool %q: approval_target_param requires [module, key]", def.Name)
+					}
+					module, _ := keys[0].(string)
+					key, _ := keys[1].(string)
+					if module == "" || key == "" {
+						return nil, fmt.Errorf("tool %q: approval_target_param requires non-empty module and key names", def.Name)
+					}
+					def.approvalTargetParam = [2]string{module, key}
+				}
+				if guard, exists := v["precondition"]; exists {
+					name, ok := guard.(string)
+					if !ok || name == "" {
+						return nil, fmt.Errorf("tool %q: precondition must name a reviewed read-only function", def.Name)
+					}
+					def.precondition = name
 				}
 			}
 
@@ -455,22 +500,18 @@ func buildAndValidateAllTools(tls *scriptrt.ThreadLocalStorage, parentScript *sc
 		}
 
 		// Check for duplicates
-		if seenNames[toolName] {
-			return nil, fmt.Errorf("duplicate tool name %q at index %d", toolName, i)
+		if seenNames[def.Name] {
+			return nil, fmt.Errorf("duplicate tool name %q at index %d", def.Name, i)
 		}
-		seenNames[toolName] = true
+		seenNames[def.Name] = true
 
 		// Build tool definition
 		if hasSource {
 			// Inline tool with source code
-			allToolDefs = append(allToolDefs, ToolDefinition{
-				Name:             toolName,
-				Source:           source,
-				ApprovalRequired: approvalRequired,
-			})
+			allToolDefs = append(allToolDefs, def)
 		} else {
 			// Registry tool - resolve from script closure / REPL cache after we know all needed names.
-			registryReqs = append(registryReqs, registryReq{name: toolName, approvalRequired: approvalRequired})
+			registryReqs = append(registryReqs, def)
 		}
 	}
 
@@ -479,19 +520,16 @@ func buildAndValidateAllTools(tls *scriptrt.ThreadLocalStorage, parentScript *sc
 		if parentScript == nil && len(loadedScripts) == 0 && tls != nil && tls.HasFunctionSources() {
 			functions := tls.GetFunctionSources()
 			for _, req := range registryReqs {
-				source, found := functions[req.name]
+				source, found := functions[req.Name]
 				if !found {
 					return nil, fmt.Errorf(
 						"tool %q was not found in the current context. "+
 							"All agent tools must be defined in the same REPL session as agent.execute() or provided inline with 'source'",
-						req.name,
+						req.Name,
 					)
 				}
-				allToolDefs = append(allToolDefs, ToolDefinition{
-					Name:             req.name,
-					Source:           source,
-					ApprovalRequired: req.approvalRequired,
-				})
+				req.Source = source
+				allToolDefs = append(allToolDefs, req)
 			}
 		} else {
 			if parentScript == nil {
@@ -500,7 +538,7 @@ func buildAndValidateAllTools(tls *scriptrt.ThreadLocalStorage, parentScript *sc
 
 			wanted := make(map[string]struct{}, len(registryReqs))
 			for _, req := range registryReqs {
-				wanted[req.name] = struct{}{}
+				wanted[req.Name] = struct{}{}
 			}
 
 			// Build dependency module -> function name -> source.
@@ -540,21 +578,18 @@ func buildAndValidateAllTools(tls *scriptrt.ThreadLocalStorage, parentScript *sc
 
 			// Add tool defs in the original requested order, using the final bound name in the root script.
 			for _, req := range registryReqs {
-				src, ok := bound[req.name]
+				src, ok := bound[req.Name]
 				if !ok || strings.TrimSpace(src) == "" {
 					return nil, fmt.Errorf(
 						"tool %q is not available as a function in root script %q. "+
 							"Tools must be either defined as `def %s(): ...` in the root script, or explicitly imported via load(..., %q) from a dependency script",
-						req.name, parentScript.Name, req.name, req.name,
+						req.Name, parentScript.Name, req.Name, req.Name,
 					)
 				}
-				allToolDefs = append(allToolDefs, ToolDefinition{
-					Name:             req.name,
-					Source:           src,
-					ApprovalRequired: req.approvalRequired,
-				})
+				req.Source = src
+				allToolDefs = append(allToolDefs, req)
 				if tls != nil {
-					tls.SetFunctionSource(req.name, src)
+					tls.SetFunctionSource(req.Name, src)
 				}
 			}
 		}

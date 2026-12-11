@@ -259,8 +259,8 @@
                 data-approval-call-id="{{.PendingApproval.CallID}}"
             >
                 <nve-alert>
-                    Agent is waiting for approval to execute this code
-                    <pre><code nve-text="code">{{.PendingApproval.Code}}</code></pre>
+                    Agent is waiting for approval to execute this code {{if .PendingApproval.Target}}<p>Parent target: {{.PendingApproval.Target}}</p>{{end}}
+                    <pre><code nve-text="code">{{if .PendingApproval.Action}}{{.PendingApproval.Action}}{{else}}{{.PendingApproval.Code}}{{end}}</code></pre>
                     <div
                         slot="actions"
                         nve-layout="row gap:sm"

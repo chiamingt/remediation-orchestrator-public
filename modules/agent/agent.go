@@ -37,6 +37,8 @@ import (
 
 const (
 	diagnosticMode                      = "diagnostic"
+	remediationMode                     = "remediation"
+	remediationPolicyVersionKey         = "agent-remediation-policy"
 	ModuleName                          = workflownames.AgentModule
 	AgentWorkflowName                   = workflownames.AgentWorkflow
 	agentExecuteTimeoutResultVersionKey = "agent-execute-timeout-result"
@@ -91,6 +93,8 @@ func (cr *ChoiceResult) AttrNames() []string {
 
 // RegisteredTool represents a tool that can be invoked by the agent
 type RegisteredTool struct {
+	Precondition     string              `json:"precondition,omitempty"`
+	ApprovalTarget   string              `json:"approval_target,omitempty"`
 	ReadOnly         bool                `json:"read_only,omitempty"`
 	Name             string              `json:"name"`
 	Docstring        string              `json:"docstring"`
@@ -106,19 +110,24 @@ type RegisteredTool struct {
 
 // ToolDefinition represents a tool to be registered inline with execute
 type ToolDefinition struct {
-	Name             string `json:"name"`
-	Source           string `json:"source"`
-	ApprovalRequired bool   `json:"approval_required"`
+	precondition        string
+	readOnly            bool
+	approvalTargetParam [2]string
+	remediation         bool
+	Name                string `json:"name"`
+	Source              string `json:"source"`
+	ApprovalRequired    bool   `json:"approval_required"`
 }
 
 type AgentWorkflowArgs struct {
-	ExecutionMode string                                       `json:"execution_mode,omitempty"`
-	InitialPrompt string                                       `json:"initial_prompt"`
-	Choices       map[string]string                            `json:"choices"`
-	Tools         []RegisteredTool                             `json:"tools"`       // All tools (inline + registry), pre-built and validated
-	ToolParams    map[string]map[string]*scriptrt.DurableValue `json:"tool_params"` // Parameters for tools
-	Label         string                                       `json:"label"`       // Label to identify this agent (default: "default")
-	DebugMetadata map[string]interface{}                       `json:"debug_metadata,omitempty"`
+	RemediationGrant map[string]string                            `json:"remediation_grant,omitempty"`
+	ExecutionMode    string                                       `json:"execution_mode,omitempty"`
+	InitialPrompt    string                                       `json:"initial_prompt"`
+	Choices          map[string]string                            `json:"choices"`
+	Tools            []RegisteredTool                             `json:"tools"`       // All tools (inline + registry), pre-built and validated
+	ToolParams       map[string]map[string]*scriptrt.DurableValue `json:"tool_params"` // Parameters for tools
+	Label            string                                       `json:"label"`       // Label to identify this agent (default: "default")
+	DebugMetadata    map[string]interface{}                       `json:"debug_metadata,omitempty"`
 	// InitialFeatureFlags carries the parent workflow's ambient feature flag
 	// snapshot into the agent child workflow.
 	InitialFeatureFlags map[string]bool `json:"initial_feature_flags,omitempty"`
@@ -480,18 +489,19 @@ func (mod *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.Star
 			[]scriptrt.Param{
 				{Name: "prompt", Doc: "The prompt describing what are you fixing/doing?"},
 				{Name: "choices", Doc: "The choices the agent can make before returning"},
-				{Name: "tools", Doc: "List of tools: [func1, func2] or [{tool: name, source: expr, approval_required: bool, read_only: bool}, ...]. Functions use default options. Dicts specify source (inline) or omit for registry."},
+				{Name: "tools", Doc: "List of tools: [func1, func2] or [{tool: name, source: expr, approval_required: bool, read_only: bool}, ...]. Functions use default options. Dicts specify source (inline) or omit for registry. In remediation mode, approval_target_param=[module, key] is required for composite actions and must identify a string parameter used by the tool. A consequential tool may name a reviewed boolean read-only function as its precondition; a blocked check preserves the grant."},
 				{Name: "tool_params", Doc: "Parameters available to tools via param() function"},
 				{Name: "label", Doc: "Label to identify this agent in the index", Optional: true, Default: "default"},
 				{Name: "debug_metadata", Doc: "Arbitrary key-value data stored alongside the agent run for later analysis", Optional: true, Default: map[string]interface{}(nil)},
 				{Name: "reflect_gaps", Doc: "If true, after the agent chooses, run a best-effort reflection pass that returns capability gaps (missing tools/commands/output enrichment) on result.reflection_gaps for the platform. Off by default. Adds an LLM call; never affects the decision.", Optional: true, Default: false},
 				{Name: "reflect_handoff", Doc: "If true, after the agent chooses, run a best-effort reflection pass that returns suggested next-step commands for a human on result.reflection_handoff (advisory only, never executed). Off by default.", Optional: true, Default: false},
-				{Name: "execution_mode", Doc: "Set to diagnostic to expose only explicitly reviewed read_only tools and honor each tool's approval_required setting. Upgrade all workers handling the run before opting in. Omit for existing tool behavior.", Optional: true, Default: ""},
+				{Name: "execution_mode", Doc: "Use diagnostic for reviewed read_only tools or remediation for call-bound authorization. Both honor explicit tool approvals. Upgrade all workers handling the run before opting in. Omit for existing tool behavior.", Optional: true, Default: ""},
+				{Name: "remediation_grant", Doc: "Map one registered tool name to the exact module call authorized for one attempt, e.g. {\"update_item\": 'sample.update(\"item\", state=\"ready\")'}. Use scalar literals in the grant. The registered call can also use string, integer, or boolean param() values from the parent. The tool may be a single-call wrapper. Perform safety checks before proposing the action. Explicit approval still applies.", Optional: true, Default: map[string]string(nil)},
 			},
 			[]scriptrt.Return{
 				{Name: "result", Doc: "The choice the agent made"},
 			},
-			func(ctx workflow.Context, prompt string, choices map[string]string, tools []interface{}, toolParams map[string]map[string]any, label string, debugMetadata map[string]interface{}, reflectGaps bool, reflectHandoff bool, executionMode string) (*AgentWorkflowResults, error) {
+			func(ctx workflow.Context, prompt string, choices map[string]string, tools []interface{}, toolParams map[string]map[string]any, label string, debugMetadata map[string]interface{}, reflectGaps bool, reflectHandoff bool, executionMode string, remediationGrant map[string]string) (*AgentWorkflowResults, error) {
 				timeoutResultVersion := workflow.GetVersion(ctx, agentExecuteTimeoutResultVersionKey, workflow.DefaultVersion, 1)
 				if label == "" {
 					label = "default"
@@ -511,7 +521,10 @@ func (mod *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.Star
 					loadedScripts = s.DependencyScriptsList()
 				}
 
-				if executionMode != "" && executionMode != diagnosticMode {
+				if len(remediationGrant) > 0 && executionMode != remediationMode {
+					return &AgentWorkflowResults{Choice: "ERROR", Description: "a remediation grant requires remediation mode", TotalErrors: 1}, nil
+				}
+				if !supportsExecutionMode(ctx, executionMode) {
 					return &AgentWorkflowResults{Choice: "ERROR", Description: fmt.Sprintf("unknown agent execution mode %q", executionMode), TotalErrors: 1}, nil
 				}
 				if executionMode == diagnosticMode {
@@ -521,7 +534,7 @@ func (mod *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.Star
 						return &AgentWorkflowResults{Choice: "ERROR", Description: err.Error(), TotalErrors: 1}, nil
 					}
 				}
-				allTools, err := buildAndValidateAllTools(tls, parentScript, loadedScripts, tools, toolParams)
+				allTools, err := buildAndValidateAllTools(tls, parentScript, loadedScripts, tools, toolParams, executionMode == remediationMode)
 				if err != nil {
 					return &AgentWorkflowResults{
 						Choice:               "ERROR",
@@ -552,6 +565,7 @@ func (mod *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.Star
 					mod.agentWorkflowName,
 					AgentWorkflowArgs{
 						ExecutionMode:       executionMode,
+						RemediationGrant:    remediationGrant,
 						InitialPrompt:       prompt,
 						Choices:             choices,
 						Tools:               allTools,

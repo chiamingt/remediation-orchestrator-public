@@ -104,6 +104,48 @@ func TestDiagnosticExecuteBuildsReviewedToolSet(t *testing.T) {
 	}
 }
 
+// Exercise the public Starlark API, child serialization, trusted preflight and
+// actual dispatch together. The blocked first attempt leaves the second attempt authorized.
+func TestRemediationExecuteGuardedRetry(t *testing.T) {
+	f := newApprovalWorkflowFixture(t, "update_item()", "update_item()", `choose("DONE","finished")`)
+	f.mod.config.RequireApproval = false
+	f.mod.tenantWorkflowExecutor = workflowexec.NewTenantExecutor(workflowexec.ModeSingle)
+	f.mod.agentWorkflowName = executionChildFixtureName
+	parentRT := f.mod.runtime
+	parentRT.LoadModules(scriptrt.NewModules(scriptrt.WithModule(ModuleName, f.mod)))
+	f.env.ExecuteWorkflow(func(ctx workflow.Context) (string, error) {
+		ctx = scriptrt.WithThreadLocalStorageInContext(ctx, scriptrt.NewThreadLocalStorage("", ""))
+		repl := scriptrt.NewREPLSession(parentRT, nil, scriptrt.WithTemporalThreadModifier(ctx))
+		if _, _, err := repl.Execute(`def safe():
+    """Check readiness."""
+    return sample.ready()
+def update_item():
+    """Update the parent-selected item."""
+    return sample.update(param("scope","target"),state="ready")`); err != nil {
+			return "", err
+		}
+		v, _, err := repl.Execute(`agent.execute("update sample",{"DONE":"finished"},[
+            {"tool":safe,"read_only":True},
+            {"tool":update_item,"precondition":"safe","approval_target_param":["scope","target"]},
+        ], {"scope":{"target":"item"}},execution_mode="remediation",
+        remediation_grant={"update_item":'sample.update("item", state="ready")'}).choice`)
+		if err != nil {
+			return "", err
+		}
+		return string(v.(starlark.String)), nil
+	})
+	if err := f.env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+	var choice string
+	if err := f.env.GetWorkflowResult(&choice); err != nil {
+		t.Fatal(err)
+	}
+	if choice != "DONE" || f.readinessChecks != 2 || strings.Join(f.writes, ",") != "item=ready" {
+		t.Fatalf("choice=%s checks=%d writes=%v", choice, f.readinessChecks, f.writes)
+	}
+}
+
 func executionResultChild(ctx workflow.Context, _ AgentWorkflowArgs) (*AgentWorkflowResults, error) {
 	if err := workflow.Sleep(ctx, time.Hour); err != nil {
 		return nil, err

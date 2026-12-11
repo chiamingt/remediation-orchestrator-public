@@ -26,6 +26,8 @@ type ApprovalState struct {
 
 // ApprovalRequest binds a decision to one proposal, including repeated proposals with identical code.
 type ApprovalRequest struct {
+	Action    string `json:"action,omitempty"`
+	Target    string `json:"target,omitempty"`
 	CallID    string `json:"call_id"`
 	ToolName  string `json:"tool_name"`
 	Code      string `json:"code"`

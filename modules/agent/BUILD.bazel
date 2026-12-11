@@ -22,6 +22,7 @@ go_library(
         "init.go",
         "param_extraction.go",
         "reflection.go",
+        "remediation.go",
         "ui_registry.go",
         "utils.go",
         "validation.go",

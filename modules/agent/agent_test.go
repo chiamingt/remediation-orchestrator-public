@@ -362,7 +362,7 @@ def check_disk_space():
 		},
 	}
 
-	registeredTools, err := buildAndValidateAllTools(nil, script, nil, tools, toolParams)
+	registeredTools, err := buildAndValidateAllTools(nil, script, nil, tools, toolParams, false)
 	if err != nil {
 		t.Fatalf("buildAndValidateAllTools failed: %v", err)
 	}
@@ -463,7 +463,7 @@ def check_disk():
 		},
 	}
 
-	registeredTools, err := buildAndValidateAllTools(nil, script, nil, tools, toolParams)
+	registeredTools, err := buildAndValidateAllTools(nil, script, nil, tools, toolParams, false)
 	if err != nil {
 		t.Fatalf("buildAndValidateAllTools failed: %v", err)
 	}
@@ -546,7 +546,7 @@ def check_disk():
 	toolParams := map[string]map[string]any{}
 
 	// Build and validate tools - should fail (pass nil TLS for unit test)
-	_, err := buildAndValidateAllTools(nil, script, nil, tools, toolParams)
+	_, err := buildAndValidateAllTools(nil, script, nil, tools, toolParams, false)
 	if err == nil {
 		t.Fatal("Expected error when tool function not found, got nil")
 	}
@@ -626,7 +626,7 @@ func TestAgentToolsWithThreadLocalStorage(t *testing.T) {
 	}
 
 	// Build and validate tools using ThreadLocalStorage
-	registeredTools, err := buildAndValidateAllTools(tls, parentScript, nil, tools, toolParams)
+	registeredTools, err := buildAndValidateAllTools(tls, parentScript, nil, tools, toolParams, false)
 	if err != nil {
 		t.Fatalf("buildAndValidateAllTools failed: %v", err)
 	}
@@ -674,7 +674,7 @@ def dep_tool():
 	tools := []any{"dep_tool"}
 	toolParams := map[string]map[string]any{}
 
-	got, err := buildAndValidateAllTools(nil, parent, []*scriptrt.Script{dep}, tools, toolParams)
+	got, err := buildAndValidateAllTools(nil, parent, []*scriptrt.Script{dep}, tools, toolParams, false)
 	if err != nil {
 		t.Fatalf("buildAndValidateAllTools failed: %v", err)
 	}
@@ -700,7 +700,7 @@ func TestAgentToolMissingFromClosure(t *testing.T) {
 	tools := []any{"missing_tool"}
 	toolParams := map[string]map[string]any{}
 
-	_, err := buildAndValidateAllTools(nil, parent, []*scriptrt.Script{dep}, tools, toolParams)
+	_, err := buildAndValidateAllTools(nil, parent, []*scriptrt.Script{dep}, tools, toolParams, false)
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -733,7 +733,7 @@ def hidden_tool():
 	tools := []any{"hidden_tool"}
 	toolParams := map[string]map[string]any{}
 
-	_, err := buildAndValidateAllTools(nil, parent, []*scriptrt.Script{dep}, tools, toolParams)
+	_, err := buildAndValidateAllTools(nil, parent, []*scriptrt.Script{dep}, tools, toolParams, false)
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -771,7 +771,7 @@ def help():
 	tools := []any{"help"}
 	toolParams := map[string]map[string]any{}
 
-	got, err := buildAndValidateAllTools(nil, parent, []*scriptrt.Script{b, c}, tools, toolParams)
+	got, err := buildAndValidateAllTools(nil, parent, []*scriptrt.Script{b, c}, tools, toolParams, false)
 	if err != nil {
 		t.Fatalf("buildAndValidateAllTools failed: %v", err)
 	}
