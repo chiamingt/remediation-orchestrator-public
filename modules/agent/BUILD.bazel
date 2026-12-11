@@ -111,6 +111,7 @@ go_test(
         "testdata/generation_bounded_success.json",
         "testdata/generation_legacy_failure.json",
         "testdata/generation_legacy_success.json",
+        "testdata/generation_bounded_result_branch.json",
     ],
     tags = ["cpu:2"],
     deps = [

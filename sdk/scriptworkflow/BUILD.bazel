@@ -50,6 +50,7 @@ go_library(
         "@io_temporal_go_sdk//converter",
         "@io_temporal_go_sdk//interceptor",
         "@io_temporal_go_sdk//log",
+        "@io_temporal_go_sdk//temporal",
         "@io_temporal_go_sdk//worker",
         "@io_temporal_go_sdk//workflow",
         "@io_temporal_go_sdk_contrib_opentelemetry//:opentelemetry",
@@ -63,6 +64,7 @@ go_test(
         "cell_analysis_test.go",
         "dynamic_config_test.go",
         "incident_history_test.go",
+        "nonretryable_error_test.go",
         "resolve_dependency_scripts_test.go",
         "script_version_selection_test.go",
         "script_workflow_analysis_spool_test.go",
@@ -73,6 +75,7 @@ go_test(
     ],
     embed = [":scriptworkflow"],
     deps = [
+        "//modules/workflows",
         "//sdk/core",
         "//sdk/identity",
         "//sdk/scriptrt",

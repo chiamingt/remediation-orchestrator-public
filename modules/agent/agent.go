@@ -608,7 +608,6 @@ func (mod *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.Star
 					if wctx.Err() != nil {
 						return nil, wctx.Err()
 					}
-					return nil, temporal.NewNonRetryableApplicationError("Starlark generation failed: expected a non-empty fenced code block labeled starlark.", starlarkResponseFormatErrorType, err)
 				}
 				if err != nil {
 					return nil, err
@@ -660,9 +659,9 @@ func (mod *Module) generateCodeActivity(ctx context.Context, args generateCodeAr
 		return nil, fmt.Errorf("LLM request failed: %w", err)
 	}
 
-	extractedCode := mod.extractCodeFromResponse(response.Response)
-	if args.FailOnInvalidFormat && strings.TrimSpace(extractedCode) == "" {
-		return nil, temporal.NewNonRetryableApplicationError("no non-empty starlark code block found in LLM response", starlarkResponseFormatErrorType, nil)
+	extractedCode, completeFence := extractStarlarkBlock(response.Response)
+	if args.FailOnInvalidFormat && (!completeFence || strings.TrimSpace(extractedCode) == "") {
+		return nil, temporal.NewNonRetryableApplicationError("Starlark generation failed: expected a non-empty fenced code block labeled starlark.", starlarkResponseFormatErrorType, nil)
 	}
 	if extractedCode == "" {
 		return nil, fmt.Errorf("no starlark code block found in LLM response")

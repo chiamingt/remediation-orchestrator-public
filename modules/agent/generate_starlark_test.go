@@ -76,6 +76,10 @@ func TestGenerateStarlarkFormatting(t *testing.T) {
 		{name: "unlabeled fences", replies: []string{"```\nprint(1)\n```"}, wantCalls: 1, wantError: true},
 		{name: "empty fences", replies: []string{"```starlark\n```"}, wantCalls: 1, wantError: true},
 		{name: "whitespace fences", replies: []string{"```starlark\n  \t\n```"}, wantCalls: 1, wantError: true},
+		{name: "truncated fence", replies: []string{"```starlark\ndef run():"}, wantCalls: 1, wantError: true},
+		{name: "invalid fence label", replies: []string{"```starlarkish\nprint(1)\n```"}, wantCalls: 1, wantError: true},
+		{name: "closing fence not on its own line", replies: []string{"```starlark\nprint(1)\n```suffix"}, wantCalls: 1, wantError: true},
+		{name: "closed block with trailing prose", replies: []string{"```starlark\n" + code + "\n```\nReasoning."}, wantCalls: 1},
 		{name: "legacy activity retries", replies: []string{"no code", valid}, wantCalls: 2, legacy: true},
 		{name: "provider retry then success", replies: []string{"", valid}, wantCalls: 2, providerFailure: true},
 		{name: "provider retry then malformed response", replies: []string{"", "private model prose", valid}, wantCalls: 2, providerFailure: true, wantError: true},
@@ -132,16 +136,18 @@ func TestGenerateStarlarkFormatting(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), "Starlark generation failed: expected a non-empty fenced code block labeled starlark.") {
 					t.Fatalf("unexpected error: %v", err)
 				}
-				foundFormatError := false
-				for cause := err; cause != nil; cause = errors.Unwrap(cause) {
-					if appErr, ok := cause.(*temporal.ApplicationError); ok && appErr.Type() == "StarlarkResponseFormatError" && strings.HasPrefix(appErr.Error(), "Starlark generation failed:") {
-						var activityErr *temporal.ActivityError
-						var extractionErr *temporal.ApplicationError
-						foundFormatError = appErr.NonRetryable() && errors.As(appErr.Unwrap(), &activityErr) && errors.As(activityErr.Unwrap(), &extractionErr) && extractionErr.Type() == "StarlarkResponseFormatError" && extractionErr.NonRetryable()
-					}
+				var activityErr *temporal.ActivityError
+				if !errors.As(err, &activityErr) {
+					t.Fatalf("missing recorded activity failure: %v", err)
 				}
-				if !foundFormatError {
-					t.Errorf("format error cause not preserved: %v", err)
+				formatErr, ok := activityErr.Unwrap().(*temporal.ApplicationError)
+				if !ok || !formatErr.NonRetryable() || formatErr.Type() != "StarlarkResponseFormatError" || !strings.HasPrefix(formatErr.Error(), "Starlark generation failed:") {
+					t.Errorf("recorded activity failure was rewritten: %v", err)
+				}
+				for cause := err; cause != nil && cause != activityErr; cause = errors.Unwrap(cause) {
+					if app, ok := cause.(*temporal.ApplicationError); ok && app.Type() == "StarlarkResponseFormatError" {
+						t.Fatal("workflow added a format error outside the recorded activity failure")
+					}
 				}
 				if strings.Contains(err.Error(), "private model prose") {
 					t.Fatalf("model reply leaked: %v", err)
