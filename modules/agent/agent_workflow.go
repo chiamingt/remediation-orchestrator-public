@@ -24,6 +24,8 @@ var approveOrDenySignalName = "approve-deny-code"
 
 const agentAmbientFeatureFlagsVersionKey = "agent-ambient-feature-flags"
 
+const agentCodeValidationVersionKey = "agent-code-validation"
+
 const responseFormatInstruction = "Return exactly one ```starlark code block per reply, with the closing ``` on its own line."
 
 // AgentWorkflow is the Temporal-compatible wrapper.
@@ -48,6 +50,12 @@ func (mod *Module) AgentWorkflow(ctx workflow.Context, args AgentWorkflowArgs) (
 func (mod *Module) agentWorkflowImpl(ctx workflow.Context, args AgentWorkflowArgs, approvalState *ApprovalState) *AgentWorkflowResults {
 	// Version gate: (v0) skip indexing, new workflows (v1+) enable it
 	enableIndexing := workflow.GetVersion(ctx, "agent-self-indexing", workflow.DefaultVersion, 1) >= 1
+
+	// Validation changes which commands are emitted; old histories need their original decisions.
+	validateCode := ValidateAgentCode
+	if workflow.GetVersion(ctx, agentCodeValidationVersionKey, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+		validateCode = validateAgentCodeLegacy
+	}
 
 	workflowTimeout := mod.config.GetWorkflowTimeout(ctx)
 	workflowStartTime := workflow.Now(ctx)
@@ -267,7 +275,7 @@ func (mod *Module) agentWorkflowImpl(ctx workflow.Context, args AgentWorkflowArg
 
 		// Validate code
 		toolNames := extractToolNames(args.Tools)
-		validateResult, vErr := ValidateAgentCode(result.StarlarkCode, toolNames, toolsMap, args.Choices)
+		validateResult, vErr := validateCode(result.StarlarkCode, toolNames, toolsMap, args.Choices)
 		if vErr != nil {
 			lastError = vErr.Error()
 			totalErrors++
