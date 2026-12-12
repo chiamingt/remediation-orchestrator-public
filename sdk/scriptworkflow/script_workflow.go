@@ -852,7 +852,12 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 // application failure should disable workflow retries; wrapping it for Starlark
 // context must not turn it into a retryable failure during Temporal conversion.
 func preserveNonRetryableWorkflowError(ctx workflow.Context, err, originalFailure error) error {
-	if err == nil || ctx.Err() != nil || temporal.IsCanceledError(err) || temporal.IsTimeoutError(err) || workflow.IsContinueAsNewError(err) {
+	if err == nil || ctx.Err() != nil || temporal.IsCanceledError(err) || workflow.IsContinueAsNewError(err) {
+		return err
+	}
+	original := findNonRetryableApplicationError(originalFailure)
+	timedOut := temporal.IsTimeoutError(err)
+	if timedOut && original == nil {
 		return err
 	}
 	appErr := findNonRetryableApplicationError(err)
@@ -860,15 +865,15 @@ func preserveNonRetryableWorkflowError(ctx workflow.Context, err, originalFailur
 		return err
 	}
 	version := workflow.GetVersion(ctx, "script-workflow-preserve-nonretryable-errors", workflow.DefaultVersion, 2)
-	if version == workflow.DefaultVersion {
+	// Previous timeout paths recorded no marker and must keep their old outcome
+	// during replay. Version 1 also retains its original timeout precedence.
+	if version == workflow.DefaultVersion || (version < 2 && timedOut) {
 		return err
 	}
 	// Existing histories retain handler-first selection. New runs preserve the
-	// original terminal failure when the recovery handler also fails terminally.
-	if version >= 2 {
-		if original := findNonRetryableApplicationError(originalFailure); original != nil {
-			appErr = original
-		}
+	// original terminal failure even when the recovery handler times out.
+	if version >= 2 && original != nil {
+		appErr = original
 	}
 	// Temporal serializes only single-error unwrap chains. Keep the full script
 	// context in the message and the original typed failure as the cause, so an
