@@ -65,6 +65,8 @@ func TestGenerateStarlarkFormatting(t *testing.T) {
 	for _, tt := range []struct {
 		name            string
 		replies         []string
+		wantCode        string
+		wantReasoning   string
 		wantCalls       int
 		wantError       bool
 		legacy          bool
@@ -80,6 +82,15 @@ func TestGenerateStarlarkFormatting(t *testing.T) {
 		{name: "invalid fence label", replies: []string{"```starlarkish\nprint(1)\n```"}, wantCalls: 1, wantError: true},
 		{name: "closing fence not on its own line", replies: []string{"```starlark\nprint(1)\n```suffix"}, wantCalls: 1, wantError: true},
 		{name: "closed block with trailing prose", replies: []string{"```starlark\n" + code + "\n```\nReasoning."}, wantCalls: 1},
+		{name: "shorter closing fence", replies: []string{"````starlark\nprint(1)\n```"}, wantCalls: 1, wantError: true},
+		{name: "different closing marker", replies: []string{"~~~starlark\nprint(1)\n```"}, wantCalls: 1, wantError: true},
+		{name: "indented fence", replies: []string{"  ```starlark\n  " + code + "\n  ````\nReasoning."}, wantCalls: 1},
+		{name: "longer closing fence", replies: []string{"Reasoning.\n```starlark\n" + code + "\n````"}, wantCalls: 1},
+		{name: "longer labeled fence", replies: []string{"````starlark\n" + code + "\n`````\nReasoning."}, wantCalls: 1},
+		{name: "tilde fence", replies: []string{"~~~starlark\n" + code + "\n~~~~\nReasoning."}, wantCalls: 1},
+		{name: "fence-like content", replies: []string{"Reasoning.\n```starlark\ntext = \"\"\"\n```suffix\n\"\"\"\n" + code + "\n```"}, wantCalls: 1, wantCode: "text = \"\"\"\n```suffix\n\"\"\"\n" + code},
+		{name: "unlabeled outer fence", replies: []string{"```\n```starlark\nprint(1)\n```"}, wantCalls: 1, wantError: true},
+		{name: "skip other language block", replies: []string{"```python\npass\n```\n```starlark\n" + code + "\n```\nReasoning."}, wantCalls: 1, wantReasoning: "```python\npass\n```\nReasoning."},
 		{name: "legacy activity retries", replies: []string{"no code", valid}, wantCalls: 2, legacy: true},
 		{name: "provider retry then success", replies: []string{"", valid}, wantCalls: 2, providerFailure: true},
 		{name: "provider retry then malformed response", replies: []string{"", "private model prose", valid}, wantCalls: 2, providerFailure: true, wantError: true},
@@ -160,7 +171,14 @@ func TestGenerateStarlarkFormatting(t *testing.T) {
 				if err := env.GetWorkflowResult(&result); err != nil {
 					t.Fatal(err)
 				}
-				if len(result) != 2 || result["starlark_code"] != code || result["reasoning"] != "Reasoning." {
+				wantCode, wantReasoning := tt.wantCode, tt.wantReasoning
+				if wantCode == "" {
+					wantCode = code
+				}
+				if wantReasoning == "" {
+					wantReasoning = "Reasoning."
+				}
+				if len(result) != 2 || result["starlark_code"] != wantCode || result["reasoning"] != wantReasoning {
 					t.Fatalf("result: %v", result)
 				}
 			}

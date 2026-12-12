@@ -659,15 +659,20 @@ func (mod *Module) generateCodeActivity(ctx context.Context, args generateCodeAr
 		return nil, fmt.Errorf("LLM request failed: %w", err)
 	}
 
-	extractedCode, completeFence := extractStarlarkBlock(response.Response)
-	if args.FailOnInvalidFormat && (!completeFence || strings.TrimSpace(extractedCode) == "") {
-		return nil, temporal.NewNonRetryableApplicationError("Starlark generation failed: expected a non-empty fenced code block labeled starlark.", starlarkResponseFormatErrorType, nil)
+	var extractedCode, reasoning string
+	if args.FailOnInvalidFormat {
+		var completeFence bool
+		extractedCode, reasoning, completeFence = extractStarlarkBlock(response.Response)
+		if !completeFence || strings.TrimSpace(extractedCode) == "" {
+			return nil, temporal.NewNonRetryableApplicationError("Starlark generation failed: expected a non-empty fenced code block labeled starlark.", starlarkResponseFormatErrorType, nil)
+		}
+	} else {
+		extractedCode = mod.extractCodeFromResponse(response.Response)
+		reasoning = mod.removeCodeBlockFromResponse(response.Response)
 	}
 	if extractedCode == "" {
 		return nil, fmt.Errorf("no starlark code block found in LLM response")
 	}
-
-	reasoning := mod.removeCodeBlockFromResponse(response.Response)
 
 	return &generateCodeResult{
 		StarlarkCode:       extractedCode,
