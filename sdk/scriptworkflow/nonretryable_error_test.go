@@ -29,13 +29,21 @@ import (
 
 func TestPreserveNonRetryableWorkflowError(t *testing.T) {
 	terminal := temporal.NewNonRetryableApplicationError("terminal", "TestTerminalError", nil)
+	handler := temporal.NewNonRetryableApplicationError("handler", "HandlerError", nil)
 	for _, tc := range []struct {
-		name         string
-		err          error
-		legacy       bool
-		canceled     bool
-		wantTerminal bool
+		name            string
+		err             error
+		legacy          bool
+		previousVersion bool
+		originalFailure error
+		wantCause       error
+		wantType        string
+		canceled        bool
+		wantTerminal    bool
 	}{
+		{name: "both terminal current", err: errors.Join(handler, terminal), originalFailure: terminal, wantTerminal: true},
+		{name: "both terminal version one", err: errors.Join(handler, terminal), originalFailure: terminal, previousVersion: true, wantTerminal: true, wantCause: handler, wantType: "HandlerError"},
+		{name: "both terminal legacy", err: errors.Join(handler, terminal), originalFailure: terminal, legacy: true},
 		{name: "wrapped terminal", err: fmt.Errorf("script: %w", terminal), wantTerminal: true},
 		{name: "legacy terminal", err: fmt.Errorf("script: %w", terminal), legacy: true},
 		{name: "success"},
@@ -49,7 +57,9 @@ func TestPreserveNonRetryableWorkflowError(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 			if tc.legacy {
-				env.OnGetVersion("script-workflow-preserve-nonretryable-errors", workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+				env.OnGetVersion("script-workflow-preserve-nonretryable-errors", workflow.DefaultVersion, 2).Return(workflow.DefaultVersion)
+			} else if tc.previousVersion {
+				env.OnGetVersion("script-workflow-preserve-nonretryable-errors", workflow.DefaultVersion, 2).Return(workflow.Version(1))
 			}
 			env.ExecuteWorkflow(func(ctx workflow.Context) error {
 				if tc.canceled {
@@ -57,15 +67,22 @@ func TestPreserveNonRetryableWorkflowError(t *testing.T) {
 					ctx, cancel = workflow.WithCancel(ctx)
 					cancel()
 				}
-				got := preserveNonRetryableWorkflowError(ctx, tc.err)
+				got := preserveNonRetryableWorkflowError(ctx, tc.err, tc.originalFailure)
 				if !tc.wantTerminal {
 					if got != tc.err {
 						t.Errorf("changed error: %v", got)
 					}
 					return nil
 				}
+				wantCause, wantType := tc.wantCause, tc.wantType
+				if wantCause == nil {
+					wantCause = terminal
+				}
+				if wantType == "" {
+					wantType = "TestTerminalError"
+				}
 				app, ok := got.(*temporal.ApplicationError)
-				if !ok || !app.NonRetryable() || app.Type() != "TestTerminalError" || app.Unwrap() != terminal {
+				if !ok || !app.NonRetryable() || app.Type() != wantType || app.Unwrap() != wantCause {
 					t.Errorf("lost error type or cause: %v", got)
 				}
 				return nil
@@ -82,18 +99,22 @@ func TestPreserveNonRetryableWorkflowError(t *testing.T) {
 func TestScriptWorkflowNonRetryableFailure(t *testing.T) {
 	c := temporaltest.SetupInProcessTestTemporal(t).GetClient()
 	for _, tc := range []struct {
-		name         string
-		nonRetryable bool
-		body         string
-		handler      string
-		handlerBody  string
-		wantCalls    int32
-		wantFailure  bool
+		name            string
+		nonRetryable    bool
+		body            string
+		handler         string
+		handlerBody     string
+		handlerTerminal bool
+		wantType        string
+		wantCalls       int32
+		wantFailure     bool
 	}{
 		{name: "uncaught terminal", nonRetryable: true, body: "probe.run()", wantCalls: 1, wantFailure: true},
 		{name: "ordinary retryable", body: "probe.run()", wantCalls: 2, wantFailure: true},
 		{name: "handled result", nonRetryable: true, body: `probe.run(maestro={"use_result": True})`, wantCalls: 1},
 		{name: "handled failure", nonRetryable: true, body: "probe.run()", handler: ", on_failure=recover", wantCalls: 1},
+		{name: "both failures terminal", nonRetryable: true, body: "probe.run()", handler: ", on_failure=recover", handlerBody: "probe.recover()", handlerTerminal: true, wantCalls: 1, wantFailure: true},
+		{name: "only handler terminal", body: "probe.run()", handler: ", on_failure=recover", handlerBody: "probe.recover()", handlerTerminal: true, wantType: "HandlerError", wantCalls: 1, wantFailure: true},
 		{name: "failed handler", nonRetryable: true, body: "probe.run()", handler: ", on_failure=recover", handlerBody: "probe.recover()", wantCalls: 1, wantFailure: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -109,6 +130,9 @@ func TestScriptWorkflowNonRetryableFailure(t *testing.T) {
 				return errors.New("retryable test failure")
 			})
 			w.RegisterActivity("probe/recover", func(context.Context) error {
+				if tc.handlerTerminal {
+					return temporal.NewNonRetryableApplicationError("terminal handler failure", "HandlerError", nil)
+				}
 				return errors.New("retryable handler failure")
 			})
 			probe := scriptrt.ModuleFunc("probe", func(*scriptrt.Session, *slog.Logger) scriptrt.StarDict {
@@ -151,17 +175,24 @@ func TestScriptWorkflowNonRetryableFailure(t *testing.T) {
 			if got := calls.Load(); got != tc.wantCalls {
 				t.Errorf("activity calls = %d, want %d", got, tc.wantCalls)
 			}
-			if tc.wantFailure && tc.nonRetryable {
+			if tc.wantFailure && (tc.nonRetryable || tc.handlerTerminal) {
+				wantType := tc.wantType
+				wantMessage := "terminal test failure"
+				if wantType == "" {
+					wantType = "TestTerminalError"
+				} else {
+					wantMessage = "terminal handler failure"
+				}
 				var workflowErr *temporal.WorkflowExecutionError
 				if !errors.As(err, &workflowErr) {
 					t.Fatalf("missing workflow error: %v", err)
 				}
 				app, ok := workflowErr.Unwrap().(*temporal.ApplicationError)
-				if !ok || !app.NonRetryable() || app.Type() != "TestTerminalError" || app.Unwrap() == nil {
+				if !ok || !app.NonRetryable() || app.Type() != wantType || app.Unwrap() == nil {
 					t.Fatalf("lost terminal failure type or cause: %v", err)
 				}
 				cause, ok := app.Unwrap().(*temporal.ApplicationError)
-				if !ok || !cause.NonRetryable() || cause.Type() != "TestTerminalError" || cause.Message() != "terminal test failure" {
+				if !ok || !cause.NonRetryable() || cause.Type() != wantType || cause.Message() != wantMessage {
 					t.Fatalf("lost recorded terminal failure during serialization: %v", app.Unwrap())
 				}
 			}

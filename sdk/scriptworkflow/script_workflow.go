@@ -375,8 +375,9 @@ func executeOnCancelHandler(
 // It uses the dependencies configured in the WorkflowRunner.
 func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Context, args *core.ScriptWorkflowArgs) error {
 	return func(ctx workflow.Context, args *core.ScriptWorkflowArgs) (retErr error) {
+		var originalFailure error
 		defer func() {
-			retErr = preserveNonRetryableWorkflowError(ctx, retErr)
+			retErr = preserveNonRetryableWorkflowError(ctx, retErr, originalFailure)
 		}()
 		if args.BoundHistory {
 			ctx = temporalutil.WithIncidentSafety(ctx)
@@ -792,6 +793,7 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 				}
 
 				if onErrorErr != nil {
+					originalFailure = err
 					return fmt.Errorf("on_failure handler failed after %d attempts: %w, original error: %w",
 						maxRetryAttempts, lastOnFailureErr, err)
 				}
@@ -904,7 +906,7 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 // Script handlers run before this boundary. Only an unhandled, already terminal
 // application failure should disable workflow retries; wrapping it for Starlark
 // context must not turn it into a retryable failure during Temporal conversion.
-func preserveNonRetryableWorkflowError(ctx workflow.Context, err error) error {
+func preserveNonRetryableWorkflowError(ctx workflow.Context, err, originalFailure error) error {
 	if err == nil || ctx.Err() != nil || temporal.IsCanceledError(err) || temporal.IsTimeoutError(err) || workflow.IsContinueAsNewError(err) {
 		return err
 	}
@@ -912,8 +914,16 @@ func preserveNonRetryableWorkflowError(ctx workflow.Context, err error) error {
 	if appErr == nil {
 		return err
 	}
-	if workflow.GetVersion(ctx, "script-workflow-preserve-nonretryable-errors", workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+	version := workflow.GetVersion(ctx, "script-workflow-preserve-nonretryable-errors", workflow.DefaultVersion, 2)
+	if version == workflow.DefaultVersion {
 		return err
+	}
+	// Existing histories retain handler-first selection. New runs preserve the
+	// original terminal failure when the recovery handler also fails terminally.
+	if version >= 2 {
+		if original := findNonRetryableApplicationError(originalFailure); original != nil {
+			appErr = original
+		}
 	}
 	// Temporal serializes only single-error unwrap chains. Keep the full script
 	// context in the message and the original typed failure as the cause, so an
