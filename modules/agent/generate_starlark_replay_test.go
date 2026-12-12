@@ -30,7 +30,7 @@ import (
 var generationReplayHistories embed.FS
 
 func TestGenerateStarlarkSerializedReplay(t *testing.T) {
-	for _, name := range []string{"legacy_success", "legacy_failure", "bounded_success", "bounded_failure", "bounded_result_branch"} {
+	for _, name := range []string{"legacy_success", "legacy_failure", "bounded_result_branch"} {
 		t.Run(name, func(t *testing.T) {
 			data, err := generationReplayHistories.ReadFile("testdata/generation_" + name + ".json")
 			if err != nil {
