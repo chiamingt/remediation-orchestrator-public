@@ -442,11 +442,18 @@ func TestHostBMCPowerFlagGate(t *testing.T) {
 					trace = append(trace, "password")
 					return nil, nil
 				}
-				env.RegisterDelayedCallback(func() {
+				flagWaits := 0
+				// Observe the actual flag wait; a startup-relative callback can
+				// fire before the workflow begins on a busy test runner.
+				env.SetOnTimerScheduledListener(func(_ string, delay time.Duration) {
+					flagWaits++
+					if delay != time.Second {
+						t.Errorf("flag wait = %v, want %v", delay, time.Second)
+					}
 					if !reflect.DeepEqual(trace, []string{"flag start"}) {
 						t.Errorf("work crossed blocked flag: %v", trace)
 					}
-				}, time.Millisecond)
+				})
 				env.ExecuteWorkflow(func(ctx workflow.Context) error {
 					r, err := bmcRunOperation(ctx, m, bmcPowerConfig(), op)
 					if !reflect.ValueOf(r).IsNil() {
@@ -461,12 +468,17 @@ func TestHostBMCPowerFlagGate(t *testing.T) {
 					t.Fatal(err)
 				}
 				want := []string{"flag start"}
+				wantWaits := 0
 				if !fail {
+					wantWaits = 1
 					want = append(want, "flag released")
 					if op == "cycle" {
 						want = append(want, "password")
 					}
 					want = append(want, "registry")
+				}
+				if flagWaits != wantWaits {
+					t.Errorf("flag waits = %d, want %d", flagWaits, wantWaits)
 				}
 				if !reflect.DeepEqual(trace, want) {
 					t.Errorf("trace=%v want=%v", trace, want)
