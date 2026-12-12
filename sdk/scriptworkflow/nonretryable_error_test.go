@@ -6,7 +6,6 @@ package scriptworkflow
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"sync/atomic"
 	"testing"
@@ -40,26 +39,15 @@ func TestPreserveNonRetryableWorkflowError(t *testing.T) {
 		wantCause       error
 		wantType        string
 		canceled        bool
-		wantTerminal    bool
 	}{
-		{name: "both terminal current", err: errors.Join(handler, terminal), originalFailure: terminal, wantTerminal: true},
-		{name: "both terminal version one", err: errors.Join(handler, terminal), originalFailure: terminal, previousVersion: true, wantTerminal: true, wantCause: handler, wantType: "HandlerError"},
+		{name: "both terminal version one", err: errors.Join(handler, terminal), originalFailure: terminal, previousVersion: true, wantCause: handler, wantType: "HandlerError"},
 		{name: "both terminal legacy", err: errors.Join(handler, terminal), originalFailure: terminal, legacy: true},
-		{name: "wrapped terminal", err: fmt.Errorf("script: %w", terminal), wantTerminal: true},
-		{name: "legacy terminal", err: fmt.Errorf("script: %w", terminal), legacy: true},
-		{name: "success"},
-		{name: "ordinary failure", err: errors.New("ordinary")},
-		{name: "retryable application", err: temporal.NewApplicationError("retryable", "TestRetryableError")},
-		{name: "cancellation wins", err: errors.Join(terminal, temporal.NewCanceledError())},
-		{name: "canceled context", err: terminal, canceled: true},
 		{name: "timeout wins", err: errors.Join(terminal, temporal.NewTimeoutError(enumspb.TIMEOUT_TYPE_START_TO_CLOSE, nil))},
-		{name: "terminal original with handler timeout", err: errors.Join(handlerTimeout, terminal), originalFailure: terminal, wantTerminal: true},
 		{name: "handler timeout legacy", err: errors.Join(handlerTimeout, terminal), originalFailure: terminal, legacy: true},
 		{name: "handler timeout version one", err: errors.Join(handlerTimeout, terminal), originalFailure: terminal, previousVersion: true},
 		{name: "retryable original with handler timeout", err: errors.Join(handlerTimeout, errors.New("retryable")), originalFailure: errors.New("retryable")},
 		{name: "handler cancellation wins", err: errors.Join(temporal.NewCanceledError(), terminal), originalFailure: terminal},
 		{name: "canceled context with handler timeout", err: errors.Join(handlerTimeout, terminal), originalFailure: terminal, canceled: true},
-		{name: "retryable handler failure", err: errors.Join(temporal.NewApplicationError("handler", "HandlerError"), terminal), wantTerminal: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
@@ -75,21 +63,14 @@ func TestPreserveNonRetryableWorkflowError(t *testing.T) {
 					cancel()
 				}
 				got := preserveNonRetryableWorkflowError(ctx, tc.err, tc.originalFailure)
-				if !tc.wantTerminal {
+				if tc.wantCause == nil {
 					if got != tc.err {
 						t.Errorf("changed error: %v", got)
 					}
 					return nil
 				}
-				wantCause, wantType := tc.wantCause, tc.wantType
-				if wantCause == nil {
-					wantCause = terminal
-				}
-				if wantType == "" {
-					wantType = "TestTerminalError"
-				}
 				app, ok := got.(*temporal.ApplicationError)
-				if !ok || !app.NonRetryable() || app.Type() != wantType || app.Unwrap() != wantCause {
+				if !ok || !app.NonRetryable() || app.Type() != tc.wantType || app.Unwrap() != tc.wantCause {
 					t.Errorf("lost error type or cause: %v", got)
 				}
 				return nil

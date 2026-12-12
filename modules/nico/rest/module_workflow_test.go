@@ -38,7 +38,7 @@ func newDataHallRESTFixture(t *testing.T, name string, machineCount int, message
 	}
 	fixture.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer workflow-test-token" {
-			t.Errorf("missing bearer authentication: method=%s path=%s user_agent=%q", r.Method, r.URL.Path, r.UserAgent())
+			t.Error("missing bearer authentication")
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}

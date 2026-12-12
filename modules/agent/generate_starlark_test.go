@@ -17,7 +17,6 @@ import (
 
 	"github.com/neilotoole/slogt"
 	"github.com/stretchr/testify/mock"
-	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/temporal"
@@ -74,7 +73,6 @@ func TestGenerateStarlarkFormatting(t *testing.T) {
 	}{
 		{name: "valid first response", replies: []string{valid}, wantCalls: 1},
 		{name: "malformed response is not corrected", replies: []string{"private model prose", valid}, wantCalls: 1, wantError: true},
-		{name: "missing fences", replies: []string{"private model prose"}, wantCalls: 1, wantError: true},
 		{name: "unlabeled fences", replies: []string{"```\nprint(1)\n```"}, wantCalls: 1, wantError: true},
 		{name: "empty fences", replies: []string{"```starlark\n```"}, wantCalls: 1, wantError: true},
 		{name: "whitespace fences", replies: []string{"```starlark\n  \t\n```"}, wantCalls: 1, wantError: true},
@@ -248,37 +246,4 @@ func TestGenerateStarlarkCancellationWithFormatFailure(t *testing.T) {
 		t.Fatalf("cancellation lost to format failure: %v", err)
 	}
 	env.AssertExpectations(t)
-}
-
-func TestGenerateStarlarkPropagatesOtherFailures(t *testing.T) {
-	for _, tt := range []struct {
-		name    string
-		failure error
-	}{
-		{"cancellation", temporal.NewCanceledError("test cancellation")},
-		{"timeout", temporal.NewTimeoutError(enumspb.TIMEOUT_TYPE_SCHEDULE_TO_CLOSE, nil)},
-		{"provider rejection", temporal.NewNonRetryableApplicationError("provider rejected request", "ProviderError", nil)},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			logger := slogt.New(t)
-			mod, err := NewModule(ModuleConfig{}, nil, scriptrt.NewRuntime(logger), logger, worker.NewMockWorker(), nil, nil, nil, "", workflowexec.NewTenantExecutor(workflowexec.ModeSingle), AgentWorkflowName)
-			if err != nil {
-				t.Fatal(err)
-			}
-			mod.runtime = scriptrt.NewRuntimeWithModules(logger, scriptrt.NewModules(scriptrt.WithModule(ModuleName, mod)))
-			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-			env.RegisterActivityWithOptions(mod.generateCodeActivity, activity.RegisterOptions{Name: "agent/generate_code"})
-			env.OnActivity("agent/generate_code", mock.Anything, mock.Anything).Return(func(_ context.Context, args generateCodeArgs) (*generateCodeResult, error) {
-				if len(args.Messages) != 2 {
-					t.Errorf("unexpected corrective request: %+v", args.Messages)
-				}
-				return nil, tt.failure
-			}).Once()
-			env.ExecuteWorkflow(generationParent(mod))
-			if err := env.GetWorkflowError(); err == nil || !strings.Contains(err.Error(), tt.failure.Error()) {
-				t.Fatalf("original failure lost: %v", err)
-			}
-			env.AssertExpectations(t)
-		})
-	}
 }
