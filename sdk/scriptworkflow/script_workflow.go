@@ -910,9 +910,10 @@ func preserveNonRetryableWorkflowError(ctx workflow.Context, err, originalFailur
 	if err == nil || ctx.Err() != nil || temporal.IsCanceledError(err) || workflow.IsContinueAsNewError(err) {
 		return err
 	}
-	original := findNonRetryableApplicationError(originalFailure)
 	timedOut := temporal.IsTimeoutError(err)
-	if timedOut && original == nil {
+	// Only exhausted on_failure paths set originalFailure. A timeout on
+	// either side of that combined error can hide a terminal failure on the other.
+	if timedOut && originalFailure == nil {
 		return err
 	}
 	appErr := findNonRetryableApplicationError(err)
@@ -927,6 +928,7 @@ func preserveNonRetryableWorkflowError(ctx workflow.Context, err, originalFailur
 	}
 	// Existing histories retain handler-first selection. New runs preserve the
 	// original terminal failure even when the recovery handler times out.
+	original := findNonRetryableApplicationError(originalFailure)
 	if version >= 2 && original != nil {
 		appErr = original
 	}

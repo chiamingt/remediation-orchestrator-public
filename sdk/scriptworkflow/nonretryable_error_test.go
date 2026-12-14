@@ -30,6 +30,7 @@ func TestPreserveNonRetryableWorkflowError(t *testing.T) {
 	terminal := temporal.NewNonRetryableApplicationError("terminal", "TestTerminalError", nil)
 	handler := temporal.NewNonRetryableApplicationError("handler", "HandlerError", nil)
 	handlerTimeout := temporal.NewTimeoutError(enumspb.TIMEOUT_TYPE_START_TO_CLOSE, nil)
+	mainTimeout := temporal.NewTimeoutError(enumspb.TIMEOUT_TYPE_SCHEDULE_TO_CLOSE, nil)
 	for _, tc := range []struct {
 		name            string
 		err             error
@@ -45,6 +46,8 @@ func TestPreserveNonRetryableWorkflowError(t *testing.T) {
 		{name: "timeout wins", err: errors.Join(terminal, temporal.NewTimeoutError(enumspb.TIMEOUT_TYPE_START_TO_CLOSE, nil))},
 		{name: "handler timeout legacy", err: errors.Join(handlerTimeout, terminal), originalFailure: terminal, legacy: true},
 		{name: "handler timeout version one", err: errors.Join(handlerTimeout, terminal), originalFailure: terminal, previousVersion: true},
+		{name: "main timeout legacy", err: errors.Join(handler, mainTimeout), originalFailure: mainTimeout, legacy: true},
+		{name: "main timeout version one", err: errors.Join(handler, mainTimeout), originalFailure: mainTimeout, previousVersion: true},
 		{name: "retryable original with handler timeout", err: errors.Join(handlerTimeout, errors.New("retryable")), originalFailure: errors.New("retryable")},
 		{name: "handler cancellation wins", err: errors.Join(temporal.NewCanceledError(), terminal), originalFailure: terminal},
 		{name: "canceled context with handler timeout", err: errors.Join(handlerTimeout, terminal), originalFailure: terminal, canceled: true},
@@ -89,6 +92,7 @@ func TestScriptWorkflowNonRetryableFailure(t *testing.T) {
 	for _, tc := range []struct {
 		name            string
 		nonRetryable    bool
+		mainTimeout     bool
 		body            string
 		handler         string
 		handlerBody     string
@@ -104,6 +108,7 @@ func TestScriptWorkflowNonRetryableFailure(t *testing.T) {
 		{name: "handled failure", nonRetryable: true, body: "probe.run()", handler: ", on_failure=recover", wantCalls: 1},
 		{name: "both failures terminal", nonRetryable: true, body: "probe.run()", handler: ", on_failure=recover", handlerBody: "probe.recover()", handlerTerminal: true, wantCalls: 1, wantFailure: true},
 		{name: "only handler terminal", body: "probe.run()", handler: ", on_failure=recover", handlerBody: "probe.recover()", handlerTerminal: true, wantType: "HandlerError", wantCalls: 1, wantFailure: true},
+		{name: "main timeout with terminal handler", mainTimeout: true, body: "probe.run()", handler: ", on_failure=recover", handlerBody: "probe.recover()", handlerTerminal: true, wantType: "HandlerError", wantCalls: 1, wantFailure: true},
 		{name: "failed handler", nonRetryable: true, body: "probe.run()", handler: ", on_failure=recover", handlerBody: "probe.recover()", wantCalls: 1, wantFailure: true},
 		{name: "timed out handler", nonRetryable: true, body: "probe.run()", handler: ", on_failure=recover", handlerBody: "probe.recover()", handlerTimeout: true, wantCalls: 1, wantFailure: true},
 	} {
@@ -112,8 +117,12 @@ func TestScriptWorkflowNonRetryableFailure(t *testing.T) {
 			store := mockstore.NewMockStore(mockstore.MockStoreData{})
 			w := worker.NewTemporalWorker(c, t.Name())
 			var calls atomic.Int32
-			w.RegisterActivity("probe/run", func(context.Context) error {
+			w.RegisterActivity("probe/run", func(ctx context.Context) error {
 				calls.Add(1)
+				if tc.mainTimeout {
+					<-ctx.Done()
+					return ctx.Err()
+				}
 				if tc.nonRetryable {
 					return temporal.NewNonRetryableApplicationError("terminal test failure", "TestTerminalError", nil)
 				}
@@ -131,18 +140,25 @@ func TestScriptWorkflowNonRetryableFailure(t *testing.T) {
 				}
 				return errors.New("retryable handler failure")
 			})
-			probe := scriptrt.ModuleFunc("probe", func(*scriptrt.Session, *slog.Logger) scriptrt.StarDict {
-				return scriptrt.StarDict{"run": scriptrt.MakeStarFn("Fail for testing.", nil, nil, func(ctx workflow.Context) error {
-					ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute, RetryPolicy: &temporal.RetryPolicy{MaximumAttempts: 1}})
-					return workflow.ExecuteActivity(ctx, "probe/run").Get(ctx, nil)
-				}), "recover": scriptrt.MakeStarFn("Fail recovery for testing.", nil, nil, func(ctx workflow.Context) error {
+			runProbe := func(name string, shouldTimeout bool) func(workflow.Context) error {
+				return func(ctx workflow.Context) error {
 					timeout := time.Minute
-					if tc.handlerTimeout {
+					if shouldTimeout {
 						timeout = 100 * time.Millisecond
 					}
 					ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: timeout, RetryPolicy: &temporal.RetryPolicy{MaximumAttempts: 1}})
-					return workflow.ExecuteActivity(ctx, "probe/recover").Get(ctx, nil)
-				})}
+					err := workflow.ExecuteActivity(ctx, name).Get(ctx, nil)
+					if shouldTimeout && !temporal.IsTimeoutError(err) {
+						t.Errorf("%s expected a timeout, got %v", name, err)
+					}
+					return err
+				}
+			}
+			probe := scriptrt.ModuleFunc("probe", func(*scriptrt.Session, *slog.Logger) scriptrt.StarDict {
+				return scriptrt.StarDict{
+					"run":     scriptrt.MakeStarFn("Fail for testing.", nil, nil, runProbe("probe/run", tc.mainTimeout)),
+					"recover": scriptrt.MakeStarFn("Fail recovery for testing.", nil, nil, runProbe("probe/recover", tc.handlerTimeout)),
+				}
 			})
 			rt := scriptrt.NewRuntimeWithModules(logger, scriptrt.NewModules(scriptrt.WithBuiltin(workflows.NewModule(store)), scriptrt.WithModule("probe", probe)))
 			handlerBody := tc.handlerBody
