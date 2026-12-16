@@ -418,6 +418,10 @@ func directEndpoint(target string) (string, error) {
 	if host == "" || strings.ContainsAny(host, "[]") || err != nil || n < 1 || n > 65535 {
 		return "", fmt.Errorf("invalid Redfish target host or port")
 	}
+	// Resolvers can report empty DNS labels as a missing host. A single trailing dot is valid.
+	if strings.HasPrefix(host, ".") || strings.Contains(host, "..") {
+		return "", fmt.Errorf("invalid Redfish target: empty hostname label")
+	}
 	return "https://" + net.JoinHostPort(host, port), nil
 }
 
@@ -624,6 +628,29 @@ func bmcUnreachable(err error) bool {
 		(errors.As(err, &netErr) && netErr.Timeout())
 }
 
+func probeDirectRedfish(ctx context.Context, target, username, password string) (*gofish.Service, error) {
+	probeCtx, cancelProbe := context.WithTimeout(ctx, 20*time.Second)
+	defer cancelProbe()
+
+	// gofish reuses its connection context for Logout. Forward cancellation only
+	// during login so even a late session gets a separate, bounded cleanup window.
+	clientCtx, cancelClient := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancelClient()
+	stop := context.AfterFunc(probeCtx, cancelClient)
+	client, err := makeClientWithContext(clientCtx, target, username, password, nil)
+	stop()
+	if err != nil {
+		if probeCtx.Err() != nil {
+			return nil, probeCtx.Err()
+		}
+		return nil, err
+	}
+
+	client.HTTPClient.Timeout = 5 * time.Second
+	client.Logout()
+	return client.Service, ctx.Err()
+}
+
 // getRedfishAvailability checks if the Redfish API is available and responding.
 func getRedfishAvailability(ctx context.Context, redfishModule *Module, target, username, bmcMAC string) (bool, error) {
 	if err := ctx.Err(); err != nil {
@@ -653,14 +680,15 @@ func getRedfishAvailability(ctx context.Context, redfishModule *Module, target, 
 		}
 	}
 
-	// Connect to BMC through the tunnel or directly
+	var service *gofish.Service
 	if tunnel != nil {
 		client, err = makeClient("localhost", username, password, tunnel.Listener)
+		if err == nil {
+			defer client.Logout()
+			service = client.Service
+		}
 	} else {
-		// Finish the direct probe before the activity's 30-second heartbeat timeout.
-		probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		defer cancel()
-		client, err = makeClientWithContext(probeCtx, target, username, password, nil)
+		service, err = probeDirectRedfish(ctx, target, username, password)
 	}
 	if err != nil {
 		// Clean up tunnel if client creation fails
@@ -675,10 +703,8 @@ func getRedfishAvailability(ctx context.Context, redfishModule *Module, target, 
 		}
 		return false, fmt.Errorf("failed to create Redfish client: %w", err)
 	}
-	defer client.Logout()
 
 	// Try to get the service root to confirm the API is responding
-	service := client.Service
 	if service == nil {
 		// Clean up tunnel if service check fails
 		if tunnel != nil && tunnel.Cancel != nil {

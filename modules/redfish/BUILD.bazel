@@ -38,6 +38,7 @@ go_test(
         "//sdk/scriptrt",
         "//sdk/worker",
         "//sdk/worker/workertest",
+        "@com_github_neilotoole_slogt//:slogt",
         "@com_github_stmcginnis_gofish//redfish",
         "@io_temporal_go_sdk//activity",
         "@io_temporal_go_sdk//converter",

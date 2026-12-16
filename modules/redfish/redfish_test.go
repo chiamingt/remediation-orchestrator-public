@@ -8,7 +8,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/neilotoole/slogt"
 	gofishredfish "github.com/stmcginnis/gofish/redfish"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/converter"
@@ -222,8 +222,7 @@ func TestTesseractIntegration(t *testing.T) {
 func createMockRedfishServer(serverType string) *httptest.Server {
 	return httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch serverType {
-		case "valid":
-			// Simulate a valid Redfish server
+		case "valid", "auth_error":
 			switch r.URL.Path {
 			case "/redfish/v1/":
 				w.Header().Set("Content-Type", "application/json")
@@ -238,6 +237,11 @@ func createMockRedfishServer(serverType string) *httptest.Server {
 					"UUID": "12345678-1234-1234-1234-123456789012"
 				}`))
 			case "/redfish/v1/SessionService/Sessions":
+				if serverType == "auth_error" {
+					w.WriteHeader(http.StatusUnauthorized)
+					w.Write([]byte(`{"error": {"code": "Base.1.0.GeneralError", "message": "Authentication failed"}}`))
+					return
+				}
 				w.Header().Set("Content-Type", "application/json")
 				w.Header().Set("X-Auth-Token", "mock-session-token")
 				w.Header().Set("Location", "/redfish/v1/SessionService/Sessions/mock-session-id")
@@ -272,10 +276,6 @@ func createMockRedfishServer(serverType string) *httptest.Server {
 			default:
 				w.WriteHeader(http.StatusNotFound)
 			}
-		case "auth_error":
-			// Simulate authentication failures
-			w.WriteHeader(http.StatusUnauthorized)
-			w.Write([]byte(`{"error": {"code": "Base.1.0.GeneralError", "message": "Authentication failed"}}`))
 		case "invalid_json":
 			// Simulate invalid JSON responses
 			w.Header().Set("Content-Type", "application/json")
@@ -436,7 +436,7 @@ func TestRedfishAvailabilityWorkflow(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			rt := scriptrt.NewRuntimeWithModules(slog.Default(), scriptrt.NewModules(scriptrt.WithModule("redfish", m)))
+			rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(scriptrt.WithModule("redfish", m)))
 			target := availabilityTarget(t, tc.serverType)
 			session, err := rt.LoadScript(&scriptrt.Script{
 				Name:     "availability.star",
@@ -488,6 +488,40 @@ func anyMatch(s, substr string) bool {
 		}
 	}
 	return false
+}
+
+func TestAvailabilityLogoutSurvivesCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	loggedOut := make(chan struct{})
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /redfish/v1/":
+			fmt.Fprint(w, `{"Id":"Root","Links":{"Sessions":{"@odata.id":"/sessions"}}}`)
+		case "POST /sessions":
+			w.Header().Set("Location", "/sessions/1")
+			w.Header().Set("X-Auth-Token", "mock")
+			w.WriteHeader(http.StatusCreated)
+		case "DELETE /sessions/1":
+			cancel()
+			w.WriteHeader(http.StatusNoContent)
+			close(loggedOut)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	m := &Module{credentials: &staticCredentialProvider{password: rand.Text()}}
+	available, err := getRedfishAvailability(ctx, m, server.Listener.Addr().String(), "admin", "")
+	if available || !errors.Is(err, context.Canceled) {
+		t.Fatalf("got (%t, %v), want cancellation after logout", available, err)
+	}
+	select {
+	case <-loggedOut:
+	default:
+		t.Fatal("probe returned before session cleanup")
+	}
 }
 
 // TestGetRedfishAvailabilityEdgeCases tests edge cases and error conditions
