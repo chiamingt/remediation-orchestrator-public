@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -17,6 +18,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/stmcginnis/gofish"
@@ -291,7 +293,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "bmc_mac", Doc: "BMC MAC address used to look up per-host credentials. Leave empty to use the site-wide password from config.", Optional: true, Default: ""},
 			},
 			[]scriptrt.Return{
-				{Name: "available", Doc: "Boolean indicating if the Redfish API is available."},
+				{Name: "available", Doc: "True for a responsive Redfish API. False for a direct probe when the BMC hostname is unknown, the endpoint is unreachable, or the probe times out. Authentication failures, invalid responses, and tunnel errors raise an error."},
 			},
 			func(ctx workflow.Context, bmcRedfishUser string, bmcNetwork string, nodeHostname string, bmcMAC string) (bool, error) {
 				target := buildBMCTarget(nodeHostname, bmcNetwork)
@@ -421,6 +423,10 @@ func directEndpoint(target string) (string, error) {
 
 // makeClient creates a new Redfish API client using the provided target host, credentials, and an optional listener.
 func makeClient(target, username, password string, listener net.Listener) (*gofish.APIClient, error) {
+	return makeClientWithContext(context.Background(), target, username, password, listener)
+}
+
+func makeClientWithContext(ctx context.Context, target, username, password string, listener net.Listener) (*gofish.APIClient, error) {
 	var httpClient *http.Client
 	var redfishEndpoint string
 
@@ -475,9 +481,9 @@ func makeClient(target, username, password string, listener net.Listener) (*gofi
 		HTTPClient: httpClient,
 	}
 
-	client, err := gofish.Connect(client_config)
+	client, err := gofish.ConnectContext(ctx, client_config)
 	if err != nil {
-		return nil, fmt.Errorf("failed to connect to Redfish API: %v", err)
+		return nil, fmt.Errorf("failed to connect to Redfish API: %w", err)
 	}
 
 	return client, nil
@@ -608,8 +614,21 @@ func redfishRequest(ctx context.Context, redfishModule *Module, target, username
 	}, nil
 }
 
+func bmcUnreachable(err error) bool {
+	var dnsErr *net.DNSError
+	var netErr net.Error
+	return (errors.As(err, &dnsErr) && dnsErr.IsNotFound) ||
+		errors.Is(err, syscall.ECONNREFUSED) ||
+		errors.Is(err, syscall.EHOSTUNREACH) ||
+		errors.Is(err, syscall.ENETUNREACH) ||
+		(errors.As(err, &netErr) && netErr.Timeout())
+}
+
 // getRedfishAvailability checks if the Redfish API is available and responding.
 func getRedfishAvailability(ctx context.Context, redfishModule *Module, target, username, bmcMAC string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	if redfishModule == nil {
 		return false, fmt.Errorf("redfish module cannot be nil")
 	}
@@ -635,20 +654,24 @@ func getRedfishAvailability(ctx context.Context, redfishModule *Module, target, 
 	}
 
 	// Connect to BMC through the tunnel or directly
-	var listener net.Listener
-	var clientTarget string
 	if tunnel != nil {
-		listener = tunnel.Listener
-		clientTarget = "localhost"
+		client, err = makeClient("localhost", username, password, tunnel.Listener)
 	} else {
-		listener = nil
-		clientTarget = target
+		// Finish the direct probe before the activity's 30-second heartbeat timeout.
+		probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+		client, err = makeClientWithContext(probeCtx, target, username, password, nil)
 	}
-	client, err = makeClient(clientTarget, username, password, listener)
 	if err != nil {
 		// Clean up tunnel if client creation fails
 		if tunnel != nil && tunnel.Cancel != nil {
 			tunnel.Cancel()
+		}
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		if tunnel == nil && bmcUnreachable(err) {
+			return false, nil
 		}
 		return false, fmt.Errorf("failed to create Redfish client: %w", err)
 	}
