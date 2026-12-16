@@ -344,6 +344,18 @@ func (m *mockSSHTunnelSuccess) CreateTunnel(ctx context.Context, args ssh.Tunnel
 	}, nil
 }
 
+func availabilityTarget(t *testing.T, serverType string) string {
+	t.Helper()
+	server := createMockRedfishServer(serverType)
+	if serverType == "connection_refused" {
+		// Probe a closed loopback port so the failure does not depend on DNS.
+		server.Close()
+	} else {
+		t.Cleanup(server.Close)
+	}
+	return server.Listener.Addr().String()
+}
+
 func TestGetRedfishAvailability(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
@@ -351,19 +363,14 @@ func TestGetRedfishAvailability(t *testing.T) {
 		wantAvailable bool
 		wantErr       string
 	}{
-		{name: "no SSH module - direct connection to unreachable target"},
+		{name: "connection refused", serverType: "connection_refused"},
 		{name: "healthy", serverType: "valid", wantAvailable: true},
 		{name: "wrong credentials", serverType: "auth_error", wantErr: "failed to connect to Redfish API"},
 		{name: "invalid response", serverType: "invalid_json", wantErr: "failed to connect to Redfish API"},
 		{name: "missing service ID", serverType: "empty_service_id", wantErr: "redfish service ID is empty"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			target := "nonexistent-bmc.invalid:443"
-			if tc.serverType != "" {
-				server := createMockRedfishServer(tc.serverType)
-				defer server.Close()
-				target = strings.TrimPrefix(server.URL, "https://")
-			}
+			target := availabilityTarget(t, tc.serverType)
 			m := &Module{credentials: &staticCredentialProvider{password: rand.Text()}}
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
@@ -415,16 +422,13 @@ func TestBMCUnreachable(t *testing.T) {
 }
 
 func TestRedfishAvailabilityWorkflow(t *testing.T) {
-	server := createMockRedfishServer("valid")
-	defer server.Close()
-
 	for _, tc := range []struct {
-		name   string
-		target string
-		want   bool
+		name       string
+		serverType string
+		want       bool
 	}{
-		{"authenticated", strings.TrimPrefix(server.URL, "https://"), true},
-		{"unresolvable", "nonexistent-bmc.invalid", false},
+		{"authenticated", "valid", true},
+		{"connection refused", "connection_refused", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := workertest.NewRecordingWorker()
@@ -433,9 +437,10 @@ func TestRedfishAvailabilityWorkflow(t *testing.T) {
 				t.Fatal(err)
 			}
 			rt := scriptrt.NewRuntimeWithModules(slog.Default(), scriptrt.NewModules(scriptrt.WithModule("redfish", m)))
+			target := availabilityTarget(t, tc.serverType)
 			session, err := rt.LoadScript(&scriptrt.Script{
 				Name:     "availability.star",
-				Contents: fmt.Sprintf("def main():\n    return redfish.get_redfish_availability(\"admin\", \"\", %q)\n", tc.target),
+				Contents: fmt.Sprintf("def main():\n    return redfish.get_redfish_availability(\"admin\", \"\", %q)\n", target),
 			})
 			if err != nil {
 				t.Fatal(err)
