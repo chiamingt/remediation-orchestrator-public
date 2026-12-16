@@ -628,22 +628,27 @@ func bmcUnreachable(err error) bool {
 		(errors.As(err, &netErr) && netErr.Timeout())
 }
 
+func probeLoginError(loginErr, cancelCause error) error {
+	// A deadline can race with a completed response. Only translate a canceled login.
+	if errors.Is(loginErr, context.Canceled) && errors.Is(cancelCause, context.DeadlineExceeded) {
+		return context.DeadlineExceeded
+	}
+	return loginErr
+}
+
 func probeDirectRedfish(ctx context.Context, target, username, password string) (*gofish.Service, error) {
 	probeCtx, cancelProbe := context.WithTimeout(ctx, 20*time.Second)
 	defer cancelProbe()
 
 	// gofish reuses its connection context for Logout. Forward cancellation only
 	// during login so even a late session gets a separate, bounded cleanup window.
-	clientCtx, cancelClient := context.WithCancel(context.WithoutCancel(ctx))
-	defer cancelClient()
-	stop := context.AfterFunc(probeCtx, cancelClient)
+	clientCtx, cancelClient := context.WithCancelCause(context.WithoutCancel(ctx))
+	defer cancelClient(nil)
+	stop := context.AfterFunc(probeCtx, func() { cancelClient(probeCtx.Err()) })
 	client, err := makeClientWithContext(clientCtx, target, username, password, nil)
 	stop()
 	if err != nil {
-		if probeCtx.Err() != nil {
-			return nil, probeCtx.Err()
-		}
-		return nil, err
+		return nil, probeLoginError(err, context.Cause(clientCtx))
 	}
 
 	client.HTTPClient.Timeout = 5 * time.Second

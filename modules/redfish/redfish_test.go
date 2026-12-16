@@ -396,6 +396,37 @@ func TestGetRedfishAvailability(t *testing.T) {
 	})
 }
 
+func TestProbeLoginErrorAtDeadline(t *testing.T) {
+	// Login can finish before the deadline but the probe can observe both errors.
+	for _, serverType := range []string{"auth_error", "invalid_json"} {
+		t.Run(serverType, func(t *testing.T) {
+			target := availabilityTarget(t, serverType)
+			_, err := makeClientWithContext(t.Context(), target, "admin", rand.Text(), nil)
+			if err == nil {
+				t.Fatal("expected login to fail")
+			}
+			if got := probeLoginError(err, context.DeadlineExceeded); got != err {
+				t.Fatalf("probe replaced %v with %v", err, got)
+			}
+		})
+	}
+
+	_, invalidTarget := directEndpoint("bmc..example.org")
+	if got := probeLoginError(invalidTarget, context.DeadlineExceeded); got != invalidTarget {
+		t.Errorf("probe replaced invalid target error with %v", got)
+	}
+
+	canceled := fmt.Errorf("connect: %w", context.Canceled)
+	if got := probeLoginError(canceled, context.DeadlineExceeded); !errors.Is(got, context.DeadlineExceeded) {
+		t.Errorf("probe deadline canceled login, got %v", got)
+	}
+	for _, cause := range []error{nil, context.Canceled} {
+		if got := probeLoginError(canceled, cause); got != canceled {
+			t.Errorf("cancellation with cause %v changed to %v", cause, got)
+		}
+	}
+}
+
 func TestBMCUnreachable(t *testing.T) {
 	for _, tc := range []struct {
 		name string
