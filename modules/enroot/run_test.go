@@ -463,7 +463,7 @@ def main():
 	if attemptEnvironment["MAESTRO_CONTAINER_COMMAND_1"] != "literal argument" || attemptEnvironment["MAESTRO_CONTAINER_ENVIRONMENT_0_VALUE"] != "literal value" {
 		t.Fatalf("enroot.run() command environment = %#v", attemptEnvironment)
 	}
-	if got := attemptEnvironment["MAESTRO_CONTAINER_MOUNT_0"]; got != "/host/data:/host/data:none:bind,x-create=auto,ro" {
+	if got := attemptEnvironment["MAESTRO_CONTAINER_MOUNT_0"]; got != "/host/data:/host/data:none:bind,x-create=auto,ro,private" {
 		t.Fatalf("enroot.run() read-only mount = %q", got)
 	}
 	if got := attemptEnvironment["MAESTRO_CONTAINER_MOUNT_1"]; got != "/host/output:/output" {

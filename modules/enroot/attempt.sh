@@ -13,6 +13,24 @@ container_name="$MAESTRO_CONTAINER_NAME"
 cleanup_log="$log_directory/cleanup.log"
 enroot_config_path="$squash_directory/.maestro-enroot"
 enroot_credentials_path="$enroot_config_path/.credentials"
+
+# Enroot stops reading fstab at an oversized line, silently dropping later mounts.
+# Check bytes after expansion, reserving a newline and NUL in its 4096-byte buffer.
+append_mount() {
+	local LC_ALL=C
+	if ((${#1} > 4094)); then
+		printf 'MAESTRO_CONTAINER_RUN_STATUS:start:mount_too_long:64\n'
+		exit 0
+	fi
+	start_args+=(-m "$1")
+}
+start_args=(start --rw)
+for ((i = 0; i < MAESTRO_CONTAINER_MOUNT_COUNT; i++)); do
+	mount_variable="MAESTRO_CONTAINER_MOUNT_${i}"
+	append_mount "${!mount_variable}"
+done
+append_mount "$container_log_directory:/logs"
+
 mkdir -p "$log_directory" "$squash_directory"
 
 # Step 2: Use privilege only for the runtime lifecycle; image import retains the
@@ -248,13 +266,7 @@ if ((create_exit != 0)); then
 	exit 0
 fi
 
-# Step 9: Preserve caller mount order and pass environment values without evaluation.
-start_args=(start --rw)
-for ((i = 0; i < MAESTRO_CONTAINER_MOUNT_COUNT; i++)); do
-	mount_variable="MAESTRO_CONTAINER_MOUNT_${i}"
-	start_args+=(-m "${!mount_variable}")
-done
-start_args+=(-m "$container_log_directory:/logs")
+# Step 9: Pass environment values without evaluation.
 for ((i = 0; i < MAESTRO_CONTAINER_ENVIRONMENT_COUNT; i++)); do
 	name_variable="MAESTRO_CONTAINER_ENVIRONMENT_${i}_NAME"
 	value_variable="MAESTRO_CONTAINER_ENVIRONMENT_${i}_VALUE"

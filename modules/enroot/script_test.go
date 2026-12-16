@@ -274,7 +274,7 @@ func TestAttemptScriptPreservesLiteralInputsAndClearsCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	captured := string(capture)
-	if !strings.Contains(captured, "CALL\tstart\t--rw\t-m\t/host/data:/container/data:none:bind,x-create=auto,ro\t") {
+	if !strings.Contains(captured, "CALL\tstart\t--rw\t-m\t/host/data:/container/data:none:bind,x-create=auto,ro,private\t") {
 		t.Fatalf("missing read-only mount in enroot start arguments: %q", captured)
 	}
 	if strings.Contains(captured, "SUDO\t") {
@@ -288,6 +288,91 @@ func TestAttemptScriptPreservesLiteralInputsAndClearsCredentials(t *testing.T) {
 	}
 	if _, err := os.Stat(fixture.markerPath); !os.IsNotExist(err) {
 		t.Fatalf("literal command substitution was executed: %v", err)
+	}
+}
+
+func TestReadOnlyMountBlocksLateSubmounts(t *testing.T) {
+	if _, err := exec.LookPath("enroot-mount"); err != nil {
+		t.Skip("requires enroot-mount")
+	}
+	if err := exec.Command("unshare", "--mount", "--propagation", "private", "true").Run(); err != nil {
+		t.Skipf("requires an isolated mount namespace: %v", err)
+	}
+
+	root := t.TempDir()
+	request := validRunRequest()
+	request.Mounts = []Mount{{
+		Source:   filepath.Join(root, "source"),
+		Target:   filepath.Join(root, "target"),
+		ReadOnly: true,
+	}}
+	args, err := (&Module{}).attemptCommandArgs(request, runPaths{}, 1, attemptTimeoutPolicy{
+		ImageImportTimeout:   time.Minute,
+		ImportRetryAllowance: time.Minute,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A shared control bind must receive the late mount for this test to be meaningful.
+	cmd := exec.Command("unshare", "--mount", "--propagation", "private", "bash", "-c", `
+set -euo pipefail
+mkdir -p source/late control volume
+touch source/input volume/marker
+mount --bind source source
+mount --make-shared source
+mount --bind source control
+tr ':' ' ' <<< "$1" | enroot-mount -
+test -f target/input
+mount --bind volume source/late
+test -f control/late/marker
+test ! -e target/late/marker
+`, "propagation", args.Environment["MAESTRO_CONTAINER_MOUNT_0"])
+	cmd.Dir = root
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("read-only mount propagation: %v\n%s", err, output)
+	}
+}
+
+func TestAttemptScriptMountByteLimit(t *testing.T) {
+	// Include a multibyte character so a character count would miss the overflow.
+	const prefix = "/input:/data-µ"
+	mount := prefix + strings.Repeat("x", 4094-len(prefix))
+	for _, test := range []struct {
+		name      string
+		overrides map[string]string
+		wantFail  bool
+	}{
+		{"at limit", map[string]string{"MAESTRO_CONTAINER_MOUNT_0": mount}, false},
+		{"second mount over limit", map[string]string{
+			"MAESTRO_CONTAINER_MOUNT_COUNT": "2",
+			"MAESTRO_CONTAINER_MOUNT_1":     mount + "x",
+		}, true},
+		{"logs mount over limit", map[string]string{
+			"MAESTRO_CONTAINER_LOG_DIRECTORY": "/" + strings.Repeat("x", 4094-len("/container:/logs")),
+		}, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newAttemptScriptFixture(t)
+			output := fixture.run(t, test.overrides)
+			status, err := parseAttemptOutput(output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result := classifyAttempt(status)
+			if !test.wantFail {
+				if result.Result != ResultPass {
+					t.Fatalf("valid mount rejected: %#v", result)
+				}
+				return
+			}
+			if result.Result != ResultFail || result.Retryable || !strings.Contains(result.Message, "4094 bytes") {
+				t.Fatalf("expected a terminal mount length error, got %#v", result)
+			}
+			if _, err := os.Stat(fixture.capturePath); !os.IsNotExist(err) {
+				t.Fatalf("expected no Enroot calls, capture stat error = %v", err)
+			}
+		})
 	}
 }
 

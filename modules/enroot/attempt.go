@@ -141,8 +141,8 @@ func (m *Module) attemptCommandArgs(request RunRequest, paths runPaths, attempt 
 		value := path.Clean(mount.Source) + ":" + path.Clean(target)
 		if mount.ReadOnly {
 			// Explicit options replace Enroot's default bind and target creation.
-			// A non-recursive bind avoids including writable submounts.
-			value += ":none:bind,x-create=auto,ro"
+			// Bind excludes existing submounts, and private blocks later host mounts.
+			value += ":none:bind,x-create=auto,ro,private"
 		}
 		environment[fmt.Sprintf("MAESTRO_CONTAINER_MOUNT_%d", index)] = value
 	}
@@ -205,7 +205,7 @@ func parseAttemptOutput(stdout string) (attemptStatus, error) {
 			if !slices.Contains([]string{"import", "create", "start", "complete"}, parts[0]) {
 				return attemptStatus{}, fmt.Errorf("container attempt returned an unknown status phase")
 			}
-			if !slices.Contains([]string{"ok", "failed", "not_found", "killed", "timeout"}, parts[1]) {
+			if !slices.Contains([]string{"ok", "failed", "not_found", "killed", "timeout", "mount_too_long"}, parts[1]) {
 				return attemptStatus{}, fmt.Errorf("container attempt returned an unknown status reason")
 			}
 			exitCode, err := strconv.Atoi(parts[2])
@@ -324,6 +324,9 @@ func classifyAttempt(status attemptStatus) RunResult {
 		result.Category = CategoryContainerCreate
 		result.Message = "container creation failed"
 		result.Retryable = true
+	case status.phase == "start" && status.reason == "mount_too_long":
+		result.Category = CategoryExecution
+		result.Message = "container mount argument exceeds 4094 bytes"
 	case status.phase == "start" && (status.reason == "timeout" || status.exitCode == 124):
 		result.Category = CategoryTimeout
 		result.Message = "container execution timed out"

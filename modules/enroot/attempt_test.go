@@ -54,7 +54,7 @@ func TestAttemptCommandArgsPreservesOpaqueValuesAndMountOrder(t *testing.T) {
 	if got := args.Environment["MAESTRO_CONTAINER_MOUNT_0"]; got != "/parent:/data" {
 		t.Fatalf("first mount = %q", got)
 	}
-	if got := args.Environment["MAESTRO_CONTAINER_MOUNT_1"]; got != "/child:/data/child:none:bind,x-create=auto,ro" {
+	if got := args.Environment["MAESTRO_CONTAINER_MOUNT_1"]; got != "/child:/data/child:none:bind,x-create=auto,ro,private" {
 		t.Fatalf("second mount = %q", got)
 	}
 	if args.Environment["MAESTRO_CONTAINER_REGISTRY_HOST"] != "registry.example" {
