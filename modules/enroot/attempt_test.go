@@ -51,8 +51,11 @@ func TestAttemptCommandArgsPreservesOpaqueValuesAndMountOrder(t *testing.T) {
 	if args.Environment["MAESTRO_CONTAINER_ENVIRONMENT_0_NAME"] != "ALPHA" || args.Environment["MAESTRO_CONTAINER_ENVIRONMENT_1_NAME"] != "ZED" {
 		t.Fatalf("environment order = %q, %q", args.Environment["MAESTRO_CONTAINER_ENVIRONMENT_0_NAME"], args.Environment["MAESTRO_CONTAINER_ENVIRONMENT_1_NAME"])
 	}
-	if args.Environment["MAESTRO_CONTAINER_MOUNT_0"] != "/parent:/data" || args.Environment["MAESTRO_CONTAINER_MOUNT_1"] != "/child:/data/child:ro" {
-		t.Fatalf("mount order = %q, %q", args.Environment["MAESTRO_CONTAINER_MOUNT_0"], args.Environment["MAESTRO_CONTAINER_MOUNT_1"])
+	if got := args.Environment["MAESTRO_CONTAINER_MOUNT_0"]; got != "/parent:/data" {
+		t.Fatalf("first mount = %q", got)
+	}
+	if got := args.Environment["MAESTRO_CONTAINER_MOUNT_1"]; got != "/child:/data/child:none:bind,x-create=auto,ro" {
+		t.Fatalf("second mount = %q", got)
 	}
 	if args.Environment["MAESTRO_CONTAINER_REGISTRY_HOST"] != "registry.example" {
 		t.Fatalf("registry host = %q", args.Environment["MAESTRO_CONTAINER_REGISTRY_HOST"])

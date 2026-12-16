@@ -274,6 +274,9 @@ func TestAttemptScriptPreservesLiteralInputsAndClearsCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	captured := string(capture)
+	if !strings.Contains(captured, "CALL\tstart\t--rw\t-m\t/host/data:/container/data:none:bind,x-create=auto,ro\t") {
+		t.Fatalf("missing read-only mount in enroot start arguments: %q", captured)
+	}
 	if strings.Contains(captured, "SUDO\t") {
 		t.Fatalf("default lifecycle unexpectedly used sudo: %q", captured)
 	}

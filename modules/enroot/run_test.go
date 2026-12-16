@@ -422,7 +422,10 @@ def main():
 		["/bin/check", "literal argument"],
 		"1m",
         environment = {"VALUE": "literal value"},
-        mounts = [{"source": "/host/data", "target": "/container/data", "read_only": True}],
+        mounts = [
+            {"source": "/host/data", "target": "", "read_only": True},
+            {"source": "/host/output", "target": "/output", "read_only": False},
+        ],
 		registry_username_secret = "{secret:REGISTRY_USERNAME}",
 		registry_password_secret = "{secret:REGISTRY_PASSWORD}",
 		run_as_root = True,
@@ -460,8 +463,11 @@ def main():
 	if attemptEnvironment["MAESTRO_CONTAINER_COMMAND_1"] != "literal argument" || attemptEnvironment["MAESTRO_CONTAINER_ENVIRONMENT_0_VALUE"] != "literal value" {
 		t.Fatalf("enroot.run() command environment = %#v", attemptEnvironment)
 	}
-	if attemptEnvironment["MAESTRO_CONTAINER_MOUNT_0"] != "/host/data:/container/data:ro" {
-		t.Fatalf("enroot.run() mount = %q", attemptEnvironment["MAESTRO_CONTAINER_MOUNT_0"])
+	if got := attemptEnvironment["MAESTRO_CONTAINER_MOUNT_0"]; got != "/host/data:/host/data:none:bind,x-create=auto,ro" {
+		t.Fatalf("enroot.run() read-only mount = %q", got)
+	}
+	if got := attemptEnvironment["MAESTRO_CONTAINER_MOUNT_1"]; got != "/host/output:/output" {
+		t.Fatalf("enroot.run() read-write mount = %q", got)
 	}
 	if attemptEnvironment["MAESTRO_CONTAINER_RUN_AS_ROOT"] != "true" {
 		t.Fatalf("enroot.run() run-as-root control = %q", attemptEnvironment["MAESTRO_CONTAINER_RUN_AS_ROOT"])

@@ -140,7 +140,9 @@ func (m *Module) attemptCommandArgs(request RunRequest, paths runPaths, attempt 
 		}
 		value := path.Clean(mount.Source) + ":" + path.Clean(target)
 		if mount.ReadOnly {
-			value += ":ro"
+			// Explicit options replace Enroot's default bind and target creation.
+			// A non-recursive bind avoids including writable submounts.
+			value += ":none:bind,x-create=auto,ro"
 		}
 		environment[fmt.Sprintf("MAESTRO_CONTAINER_MOUNT_%d", index)] = value
 	}
