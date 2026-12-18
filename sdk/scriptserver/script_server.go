@@ -22,6 +22,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/highlight"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/httpresponse"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptworkflow"
@@ -431,15 +432,15 @@ func (ss *ScriptServer) RegisterRoutes(m *authz.AuthorizedMux) {
 	m.HandleFunc("GET /api/v1/scripts/{name}/deletion-summary", rbac.ScopeScriptAdmin, ss.getScriptDeletionSummary)
 	m.HandleFunc("GET /api/v1/script/version/by-id/{id}", rbac.ScopeScriptRead, ss.getScriptByVersionIDAPI)
 	m.HandleFunc("POST /api/v1/script/{name}", rbac.ScopeScriptWrite, ss.addNewScript)
-	m.HandleFunc("POST /api/v1/script/{name}/{function}", rbac.ScopeWorkflowOperate, ss.executeScriptEntrypoint)
 	m.HandleFunc("GET /api/v1/script/{name}/workflow/status", rbac.ScopeScriptRead, ss.getWorkflowStatus)
 	m.HandleFunc("GET /api/v1/script/{name}/{function}/workflow/query", rbac.ScopeScriptRead, ss.queryWorkflow)
 	m.HandleFunc("GET /api/v1/script/{name}", rbac.ScopeScriptRead, ss.getLatestScriptJSON)
 	m.HandleFunc("DELETE /api/v1/script/{name}", rbac.ScopeScriptAdmin, ss.deleteScript)
 	m.HandleFunc("GET /api/v1/script/debug", rbac.ScopeScriptRead, ss.getWorkflowAnalysisHandler)
 	m.HandleFunc("GET /api/v1/script/debug/download", rbac.ScopeScriptRead, ss.downloadWorkflowAnalysisHandler)
+	m.HandleFunc("POST /api/v1/script/{name}/{function}", rbac.ScopeWorkflowOperate, httpresponse.Handler(ss.logger, ss.executeScriptEntrypoint))
 	m.HandleFunc("POST /api/v1/script/command", rbac.ScopeWorkflowOperate, ss.sendWorkflowCommand)
-	m.HandleFunc("POST /api/v1/workflow/cancel", rbac.ScopeWorkflowOperate, ss.cancelWorkflow)
+	m.HandleFunc("POST /api/v1/workflow/cancel", rbac.ScopeWorkflowOperate, httpresponse.Handler(ss.logger, ss.cancelWorkflow))
 	m.HandleFunc("POST /api/v1/script/{id}/tags", rbac.ScopeScriptAdmin, ss.updateScriptTags)
 
 	// Blue-green deployment endpoints
@@ -726,6 +727,22 @@ func writeScriptMutationError(w http.ResponseWriter, err error) {
 	http.Error(w, err.Error(), http.StatusInternalServerError)
 }
 
+// resolveWorkflowRun pins subsequent operations to the run whose tenant was checked.
+// Passing an empty run ID to Temporal again could select a newer run.
+func resolveWorkflowRun(ctx context.Context, workflowID, runID string) (*workflowpb.WorkflowExecutionInfo, error) {
+	info, err := core.DescribeWorkflowForTenant(ctx, temporalutil.ClientFromContext(ctx), workflowID, runID)
+	if errors.Is(err, core.ErrWorkflowNotInTenant) {
+		return nil, &httpresponse.Error{Status: http.StatusNotFound, Message: "workflow not found"}
+	}
+	if err != nil {
+		return nil, &httpresponse.Error{Status: http.StatusInternalServerError, Message: "Failed to describe workflow", Cause: err, LogMessage: "failed to describe workflow"}
+	}
+	if info.GetExecution().GetRunId() == "" {
+		return nil, &httpresponse.Error{Status: http.StatusInternalServerError, Message: "workflow execution is missing a run ID"}
+	}
+	return info, nil
+}
+
 // @Summary Get Workflow Status
 // @Description Retrieves the status of a specified workflow.
 // @Tags workflows
@@ -857,22 +874,21 @@ const maxEntrypointRequestBytes = 1 << 20 // 1MB
 // @Param function path string true "Script Function"
 // @Param body body object true "Function Arguments"
 // @Success 202 {object} map[string]interface{} "Accepted"
-// @Failure 400 {string} string "Bad Request"
-// @Failure 404 {string} string "Not Found"
-// @Failure 413 {string} string "Request Entity Too Large"
-// @Failure 500 {string} string "Internal Server Error"
+// @Failure 400 {object} httpresponse.Body "Bad Request"
+// @Failure 413 {object} httpresponse.Body "Request Entity Too Large"
+// @Failure 429 {object} httpresponse.Body "Too Many Requests"
+// @Failure 500 {object} httpresponse.Body "Internal Server Error"
+// @Failure 503 {object} httpresponse.Body "Service Unavailable"
 // @Router /api/v1/script/{name}/{function} [post]
-func (ss *ScriptServer) executeScriptEntrypoint(w http.ResponseWriter, r *http.Request) {
+func (ss *ScriptServer) executeScriptEntrypoint(w http.ResponseWriter, r *http.Request) error {
 	scriptName := r.PathValue("name")
 	if scriptName == "" {
-		http.Error(w, "script name must be set", http.StatusBadRequest)
-		return
+		return &httpresponse.Error{Status: http.StatusBadRequest, Message: "script name must be set"}
 	}
 
 	entrypoints, err := ss.m.Store.GetLatestEntrypoints(r.Context(), scriptrt.EntrypointTypeHTTP)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to get entrypoints for %s: %v", scriptName, err), http.StatusInternalServerError)
-		return
+		return &httpresponse.Error{Status: http.StatusInternalServerError, Message: "Failed to get entrypoints", Cause: err, LogMessage: "failed to get entrypoints"}
 	}
 
 	var entrypoint *scriptrt.Entrypoint
@@ -884,33 +900,28 @@ func (ss *ScriptServer) executeScriptEntrypoint(w http.ResponseWriter, r *http.R
 	}
 
 	if entrypoint == nil {
-		http.Error(w, fmt.Sprintf("entrypoint for %s/%s not found", scriptName, r.PathValue("function")), http.StatusBadRequest)
-		return
+		return &httpresponse.Error{Status: http.StatusBadRequest, Message: fmt.Sprintf("entrypoint for %s/%s not found", scriptName, r.PathValue("function"))}
 	}
 
 	inputBuf, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxEntrypointRequestBytes))
 	if err != nil {
 		var maxBytesErr *http.MaxBytesError
 		if errors.As(err, &maxBytesErr) {
-			http.Error(w, fmt.Sprintf("request body exceeds %d bytes", maxBytesErr.Limit), http.StatusRequestEntityTooLarge)
-			return
+			return &httpresponse.Error{Status: http.StatusRequestEntityTooLarge, Message: fmt.Sprintf("request body exceeds %d bytes", maxBytesErr.Limit)}
 		}
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return &httpresponse.Error{Status: http.StatusBadRequest, Message: "Failed to read request body", Cause: err, LogMessage: "failed to read request body"}
 	}
 
 	var rawArgs map[string]any
 	err = json.Unmarshal(inputBuf, &rawArgs)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return &httpresponse.Error{Status: http.StatusBadRequest, Message: "Invalid JSON arguments"}
 	}
 
 	// Reject null numeric HTTP inputs before the runtime can coerce them to zero.
 	for name, argType := range entrypoint.ArgTypes().Args {
 		if value, provided := rawArgs[name]; provided && value == nil && (argType.Type == "int" || argType.Type == "float") {
-			http.Error(w, fmt.Sprintf("argument %s must be %s, got null", name, argType.Type), http.StatusBadRequest)
-			return
+			return &httpresponse.Error{Status: http.StatusBadRequest, Message: fmt.Sprintf("argument %s must be %s, got null", name, argType.Type)}
 		}
 	}
 
@@ -935,25 +946,22 @@ func (ss *ScriptServer) executeScriptEntrypoint(w http.ResponseWriter, r *http.R
 
 	workflowRun, err := ss.m.ExecuteWorkflow(r.Context(), req)
 	if err != nil {
-		// If the error is because we've hit the max concurrent workflows, return a 429.
-		if errors.Is(err, core.ErrMaxConcurrencyExceeded) || errors.Is(err, core.ErrCircuitBreakerOpen) {
-			http.Error(w, err.Error(), http.StatusTooManyRequests)
-		} else if errors.Is(err, core.ErrEntrypointDisabled) {
-			http.Error(w, err.Error(), http.StatusServiceUnavailable)
-		} else {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+		var invalid *scriptrt.WorkflowArgumentError
+		switch {
+		case errors.Is(err, core.ErrMaxConcurrencyExceeded):
+			return &httpresponse.Error{Status: http.StatusTooManyRequests, Message: core.ErrMaxConcurrencyExceeded.Error()}
+		case errors.Is(err, core.ErrCircuitBreakerOpen):
+			return &httpresponse.Error{Status: http.StatusTooManyRequests, Message: core.ErrCircuitBreakerOpen.Error()}
+		case errors.As(err, &invalid):
+			return &httpresponse.Error{Status: http.StatusBadRequest, Message: invalid.Message}
+		case errors.Is(err, core.ErrEntrypointDisabled):
+			return &httpresponse.Error{Status: http.StatusServiceUnavailable, Message: core.ErrEntrypointDisabled.Error()}
+		default:
+			return &httpresponse.Error{Status: http.StatusInternalServerError, Message: "Failed to start workflow", Cause: err, LogMessage: "failed to start workflow"}
 		}
-		return
 	}
 
-	w.WriteHeader(http.StatusAccepted)
-	err = json.NewEncoder(w).Encode(map[string]any{
-		"workflow_id": workflowRun.GetID(),
-	})
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
+	return httpresponse.WriteJSON(w, http.StatusAccepted, map[string]string{"workflow_id": workflowRun.GetID()})
 }
 
 type WorkflowQueryResponse struct {
@@ -1106,8 +1114,14 @@ func (ss *ScriptServer) sendWorkflowCommand(w http.ResponseWriter, r *http.Reque
 	logger.Info("sent workflow command", "user", user, "workflow", workflowID, "run", runID, "rawCommand", rawCommand)
 }
 
+// WorkflowCancelConflict describes the closed run that rejected cancellation.
+type WorkflowCancelConflict struct {
+	WorkflowStatusResponse
+	Error string `json:"error"`
+}
+
 // @Summary Cancel Workflow
-// @Description Cancels a running workflow using Temporal's native cancellation API. This triggers on_cancel handlers if defined.
+// @Description Requests cancellation of a running or paused workflow. A successful response acknowledges the request. The workflow may still be running.
 // @Tags workflows
 // @Accept  multipart/form-data
 // @Produce  json
@@ -1115,22 +1129,22 @@ func (ss *ScriptServer) sendWorkflowCommand(w http.ResponseWriter, r *http.Reque
 // @Param run_id formData string false "Run ID (optional, cancels current run if omitted)"
 // @Param reason formData string false "Reason for cancellation"
 // @Success 200 {object} map[string]string "OK"
-// @Failure 400 {string} string "Bad Request"
-// @Failure 500 {string} string "Internal Server Error"
+// @Failure 400 {object} httpresponse.Body "Bad Request"
+// @Failure 404 {object} httpresponse.Body "Not Found"
+// @Failure 409 {object} WorkflowCancelConflict "Workflow already closed"
+// @Failure 500 {object} httpresponse.Body "Internal Server Error"
 // @Router /api/v1/workflow/cancel [post]
-func (ss *ScriptServer) cancelWorkflow(w http.ResponseWriter, r *http.Request) {
+func (ss *ScriptServer) cancelWorkflow(w http.ResponseWriter, r *http.Request) error {
 	user := router.UserFromRequest(r)
 
 	// Parse form data
 	if err := r.ParseMultipartForm(65635); err != nil {
-		http.Error(w, fmt.Sprintf("Failed to parse form: %v", err), http.StatusBadRequest)
-		return
+		return &httpresponse.Error{Status: http.StatusBadRequest, Message: "Failed to parse form"}
 	}
 
 	workflowID := r.FormValue("workflow_id")
 	if workflowID == "" {
-		http.Error(w, "workflow_id is required", http.StatusBadRequest)
-		return
+		return &httpresponse.Error{Status: http.StatusBadRequest, Message: "workflow_id is required"}
 	}
 
 	runID := r.FormValue("run_id")
@@ -1139,28 +1153,47 @@ func (ss *ScriptServer) cancelWorkflow(w http.ResponseWriter, r *http.Request) {
 		reason = "workflow cancelled via API"
 	}
 
-	logger := ss.logger.With("user", user, "workflow", workflowID, "reason", reason)
-
-	if runID != "" {
-		logger = logger.With("run", runID)
+	info, err := resolveWorkflowRun(r.Context(), workflowID, runID)
+	if err != nil {
+		return err
+	}
+	resolvedRunID := info.GetExecution().GetRunId()
+	// Temporal accepts cancellation of a closed run as a no-op.
+	switch info.Status {
+	case enums.WORKFLOW_EXECUTION_STATUS_RUNNING, enums.WORKFLOW_EXECUTION_STATUS_PAUSED:
+	case enums.WORKFLOW_EXECUTION_STATUS_COMPLETED, enums.WORKFLOW_EXECUTION_STATUS_FAILED,
+		enums.WORKFLOW_EXECUTION_STATUS_CANCELED, enums.WORKFLOW_EXECUTION_STATUS_TERMINATED,
+		enums.WORKFLOW_EXECUTION_STATUS_CONTINUED_AS_NEW, enums.WORKFLOW_EXECUTION_STATUS_TIMED_OUT:
+		message := fmt.Sprintf("cannot cancel workflow with status %s", info.Status)
+		if !httpresponse.Accepts(r, "application/json") {
+			return &httpresponse.Error{Status: http.StatusConflict, Message: message}
+		}
+		w.Header().Add("Vary", "Accept")
+		return httpresponse.WriteJSON(w, http.StatusConflict, WorkflowCancelConflict{
+			WorkflowStatusResponse: WorkflowStatusResponse{
+				WorkflowID: workflowID,
+				RunID:      resolvedRunID,
+				Status:     enums.WorkflowExecutionStatus_name[int32(info.Status)],
+			},
+			Error: message,
+		})
+	default:
+		return &httpresponse.Error{Status: http.StatusInternalServerError, Message: "unknown workflow execution status"}
 	}
 
-	if _, ok := ss.describeWorkflowForTenant(w, r, workflowID, runID); !ok {
-		return
-	}
-	if err := temporalutil.ClientFromContext(r.Context()).CancelWorkflow(r.Context(), workflowID, runID); err != nil {
-		logger.Error("failed to cancel workflow", "error", err)
-		http.Error(w, fmt.Sprintf("Failed to cancel workflow: %v", err), http.StatusInternalServerError)
-		return
+	attrs := []any{"user", user, "workflow", workflowID, "run", resolvedRunID, "reason", reason}
+	if err := temporalutil.ClientFromContext(r.Context()).CancelWorkflow(r.Context(), workflowID, resolvedRunID); err != nil {
+		return &httpresponse.Error{
+			Status: http.StatusInternalServerError, Message: "Failed to cancel workflow",
+			Cause: err, LogMessage: "failed to cancel workflow", LogAttrs: attrs,
+		}
 	}
 
-	logger.Info("cancelled workflow")
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{
+	ss.logger.InfoContext(r.Context(), "requested workflow cancellation", attrs...)
+	return httpresponse.WriteJSON(w, http.StatusOK, map[string]string{
 		"status":      "cancelled",
 		"workflow_id": workflowID,
-		"run_id":      runID,
+		"run_id":      resolvedRunID,
 		"reason":      reason,
 	})
 }

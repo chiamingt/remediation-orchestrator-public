@@ -112,6 +112,7 @@ register_workflow(numeric)
 				t.Fatal(err)
 			}
 			req.Header.Set("Content-Type", form.FormDataContentType())
+			req.Header.Set("Accept", "application/json")
 			answer, err := http.DefaultClient.Do(req)
 			if err != nil {
 				t.Fatal(err)
@@ -122,10 +123,11 @@ register_workflow(numeric)
 				t.Fatal(err)
 			}
 			if id == wf.GetID() {
-				// Temporal cancellation of a closed run is idempotently accepted;
-				// accepting the request must not alter its completed outcome.
-				if answer.StatusCode != 200 {
-					t.Fatalf("idempotent cancellation: HTTP %d %s", answer.StatusCode, content)
+				var conflict map[string]string
+				if err := json.Unmarshal(content, &conflict); err != nil || answer.StatusCode != http.StatusConflict ||
+					conflict["workflow_id"] != wf.GetID() || conflict["run_id"] != wf.GetRunID() ||
+					conflict["status"] != "WORKFLOW_EXECUTION_STATUS_COMPLETED" {
+					t.Fatalf("cancel completed workflow: HTTP %d %s", answer.StatusCode, content)
 				}
 			} else if answer.StatusCode < 400 || (id == "" && (answer.StatusCode != 400 || !strings.Contains(string(content), "workflow_id is required"))) || strings.Contains(string(content), `"status":"cancelled"`) {
 				t.Fatalf("cancel refusal: HTTP %d %s", answer.StatusCode, content)
@@ -155,11 +157,11 @@ register_workflow(numeric)
 			{"missing", "{}", ""},
 			{"identity", "not json", ""},
 			{"numeric", `{"count":null}`, "argument count must be int, got null"},
-			{"numeric", `{"count":"abc"}`, "failed to create args for workflow"},
-			{"numeric", `{}`, "failed to create args for workflow"},
+			{"numeric", `{"count":"abc"}`, "couldn't validate arg count with type int"},
+			{"numeric", `{}`, "missing required positional argument: count"},
 		} {
 			code, body := request(t, http.MethodPost, "/api/v1/script/contracts.star/"+input.fn, input.body)
-			if code < 400 || !strings.Contains(body, input.text) || strings.Contains(body, `"workflow_id"`) {
+			if code != http.StatusBadRequest || !strings.Contains(body, input.text) || strings.Contains(body, `"workflow_id"`) {
 				t.Errorf("invalid %s: HTTP %d %s", input.fn, code, body)
 			}
 		}

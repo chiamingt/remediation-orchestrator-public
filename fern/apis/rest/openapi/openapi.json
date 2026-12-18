@@ -408,6 +408,26 @@
       },
       "type": "object"
     },
+    "WorkflowCancelConflict": {
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "run_id": {
+          "description": "ID of the workflow run",
+          "type": "string"
+        },
+        "status": {
+          "description": "Status of the workflow",
+          "type": "string"
+        },
+        "workflow_id": {
+          "description": "ID of the workflow",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "WorkflowEventSummary": {
       "properties": {
         "activity_type": {
@@ -2625,25 +2645,25 @@
           "400": {
             "description": "Bad Request",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           },
           "404": {
             "description": "Not Found",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           },
           "500": {
             "description": "Internal Server Error",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           },
           "503": {
             "description": "Service Unavailable",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           }
         },
@@ -2787,25 +2807,25 @@
           "400": {
             "description": "Bad Request",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           },
           "404": {
             "description": "Not Found",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           },
           "500": {
             "description": "Internal Server Error",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           },
           "503": {
             "description": "Service Unavailable",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           }
         },
@@ -3627,25 +3647,31 @@
           "400": {
             "description": "Bad Request",
             "schema": {
-              "type": "string"
-            }
-          },
-          "404": {
-            "description": "Not Found",
-            "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           },
           "413": {
             "description": "Request Entity Too Large",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "schema": {
+              "$ref": "#/definitions/ErrorBody"
             }
           },
           "500": {
             "description": "Internal Server Error",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "schema": {
+              "$ref": "#/definitions/ErrorBody"
             }
           }
         },
@@ -3820,7 +3846,7 @@
         "consumes": [
           "multipart/form-data"
         ],
-        "description": "Cancels a running workflow using Temporal's native cancellation API. This triggers on_cancel handlers if defined.",
+        "description": "Requests cancellation of a running or paused workflow. A successful response acknowledges the request. The workflow may still be running.",
         "parameters": [
           {
             "description": "Workflow ID",
@@ -3858,13 +3884,25 @@
           "400": {
             "description": "Bad Request",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "schema": {
+              "$ref": "#/definitions/ErrorBody"
+            }
+          },
+          "409": {
+            "description": "Workflow already closed",
+            "schema": {
+              "$ref": "#/definitions/WorkflowCancelConflict"
             }
           },
           "500": {
             "description": "Internal Server Error",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           }
         },

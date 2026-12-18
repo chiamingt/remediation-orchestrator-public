@@ -287,19 +287,35 @@ func (at *ArgTypes) GetPositionalArgs() []ArgType {
 	return positionalArgs
 }
 
+// WorkflowArgumentError identifies an invalid workflow argument. Message is
+// suitable for clients and omits the supplied value and conversion details.
+type WorkflowArgumentError struct {
+	Message string
+	cause   error
+}
+
+func (e *WorkflowArgumentError) Error() string {
+	if e.cause != nil {
+		return e.cause.Error()
+	}
+	return e.Message
+}
+
+func (e *WorkflowArgumentError) Unwrap() error { return e.cause }
+
 // Validate validates the given arguments against the defined types.
 func (at *ArgTypes) Validate(rt *Runtime, args map[string]any) error {
 	positionalArgs := at.GetPositionalArgs()
 	for _, argType := range positionalArgs {
 		if _, ok := args[argType.Name]; !ok && !argType.Optional {
-			return fmt.Errorf("missing required positional argument: %s", argType.Name)
+			return &WorkflowArgumentError{Message: fmt.Sprintf("missing required positional argument: %s", argType.Name)}
 		}
 	}
 
 	for name, value := range wfutil.Iterate(args) {
 		argType, err := at.GetArgType(name)
 		if err != nil {
-			return err
+			return &WorkflowArgumentError{Message: "unknown workflow argument", cause: err}
 		}
 
 		v := reflect.ValueOf(value)
@@ -307,7 +323,10 @@ func (at *ArgTypes) Validate(rt *Runtime, args map[string]any) error {
 		// any and lists take their zero value.
 		if !v.IsValid() {
 			if _, err := argType.toStarValue(rt, argType.Type, value); err != nil {
-				return fmt.Errorf("couldn't validate null arg %s with type %s: %w", name, argType.Type, err)
+				return &WorkflowArgumentError{
+					Message: fmt.Sprintf("argument %s must be %s, got null", name, argType.Type),
+					cause:   fmt.Errorf("couldn't validate null arg %s with type %s: %w", name, argType.Type, err),
+				}
 			}
 			continue
 		}
@@ -324,7 +343,10 @@ func (at *ArgTypes) Validate(rt *Runtime, args map[string]any) error {
 			continue
 		}
 
-		return fmt.Errorf("couldn't validate arg %s with type %s (passed in type %s with value %+v)", name, argType.Type, v.Type().String(), value)
+		return &WorkflowArgumentError{
+			Message: fmt.Sprintf("couldn't validate arg %s with type %s", name, argType.Type),
+			cause:   fmt.Errorf("couldn't validate arg %s with type %s (passed in type %s with value %+v)", name, argType.Type, v.Type().String(), value),
+		}
 	}
 
 	return nil

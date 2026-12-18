@@ -25,6 +25,7 @@ import (
 	"go.temporal.io/sdk/converter"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/httpresponse/httpresponsetest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
@@ -35,20 +36,25 @@ const tenantRunID = "qa-tenant-a:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa:http/run"
 type tenantRunClient struct {
 	client.Client
 	workflowID     string
+	describeRunID  string
 	queryCalls     int
 	cancelCalls    int
 	signalCalls    int
 	executeCalls   int
 	describeCalls  int
 	historyCalls   int
+	status         *enums.WorkflowExecutionStatus
+	cancelRunID    string
+	cancelErr      error
 	resolvedRunID  string
 	historyRunID   string
 	describeErr    error
 	searchAttrData []byte
 }
 
-func (c *tenantRunClient) DescribeWorkflowExecution(_ context.Context, workflowID, _ string) (*workflowservice.DescribeWorkflowExecutionResponse, error) {
+func (c *tenantRunClient) DescribeWorkflowExecution(_ context.Context, workflowID, runID string) (*workflowservice.DescribeWorkflowExecutionResponse, error) {
 	c.describeCalls++
+	c.describeRunID = runID
 	c.workflowID = workflowID
 	if c.describeErr != nil {
 		return nil, c.describeErr
@@ -57,9 +63,13 @@ func (c *tenantRunClient) DescribeWorkflowExecution(_ context.Context, workflowI
 	if attr == nil {
 		attr = []byte(`"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"`)
 	}
+	status := enums.WORKFLOW_EXECUTION_STATUS_COMPLETED
+	if c.status != nil {
+		status = *c.status
+	}
 	return &workflowservice.DescribeWorkflowExecutionResponse{
 		WorkflowExecutionInfo: &workflowpb.WorkflowExecutionInfo{
-			Status:    enums.WORKFLOW_EXECUTION_STATUS_COMPLETED,
+			Status:    status,
 			Execution: &commonpb.WorkflowExecution{WorkflowId: workflowID, RunId: c.resolvedRunID},
 			SearchAttributes: &commonpb.SearchAttributes{IndexedFields: map[string]*commonpb.Payload{
 				core.SearchAttributeTenantUUID: {Data: attr},
@@ -96,9 +106,10 @@ func (tenantRunQueryValue) Get(valuePtr interface{}) error {
 	return json.Unmarshal([]byte(`{"owner":"tenant-a"}`), valuePtr)
 }
 
-func (c *tenantRunClient) CancelWorkflow(_ context.Context, _, _ string) error {
+func (c *tenantRunClient) CancelWorkflow(_ context.Context, _, runID string) error {
+	c.cancelRunID = runID
 	c.cancelCalls++
-	return nil
+	return c.cancelErr
 }
 
 func (c *tenantRunClient) SignalWorkflow(_ context.Context, _, _, _ string, _ interface{}) error {
@@ -187,6 +198,98 @@ func TestWorkflowRunActionsRespectSelectedTenant(t *testing.T) {
 	}
 }
 
+func TestCancelWorkflowStatus(t *testing.T) {
+	_, _, mux := setupScriptServerTest(t)
+	for _, tc := range []struct {
+		status           enums.WorkflowExecutionStatus
+		requested, runID string
+		want             int
+	}{
+		{enums.WORKFLOW_EXECUTION_STATUS_COMPLETED, "", "run", http.StatusConflict},
+		{enums.WORKFLOW_EXECUTION_STATUS_FAILED, "explicit-run", "explicit-run", http.StatusConflict},
+		{enums.WORKFLOW_EXECUTION_STATUS_CANCELED, "", "run", http.StatusConflict},
+		{enums.WORKFLOW_EXECUTION_STATUS_TERMINATED, "", "run", http.StatusConflict},
+		{enums.WORKFLOW_EXECUTION_STATUS_CONTINUED_AS_NEW, "", "run", http.StatusConflict},
+		{enums.WORKFLOW_EXECUTION_STATUS_TIMED_OUT, "", "run", http.StatusConflict},
+		{enums.WORKFLOW_EXECUTION_STATUS_RUNNING, "", "run", http.StatusOK},
+		{enums.WORKFLOW_EXECUTION_STATUS_RUNNING, "explicit-run", "explicit-run", http.StatusOK},
+		{enums.WORKFLOW_EXECUTION_STATUS_PAUSED, "", "run", http.StatusOK},
+		{enums.WORKFLOW_EXECUTION_STATUS_RUNNING, "", "", http.StatusInternalServerError},
+		{enums.WORKFLOW_EXECUTION_STATUS_UNSPECIFIED, "", "run", http.StatusInternalServerError},
+	} {
+		t.Run(tc.status.String()+"/run="+tc.runID, func(t *testing.T) {
+			fake := &tenantRunClient{searchAttrData: []byte{}, status: &tc.status, resolvedRunID: tc.runID}
+			fields := map[string]string{"workflow_id": "target"}
+			if tc.requested != "" {
+				fields["run_id"] = tc.requested
+			}
+			form := workflowTenantForm(t, fields)
+			req := httptest.NewRequestWithContext(temporalutil.WithClient(t.Context(), fake), http.MethodPost, "/api/v1/workflow/cancel", bytes.NewReader(form))
+			req.Header.Set("Content-Type", "multipart/form-data; boundary=tenant-test")
+			rec := httpresponsetest.Serve(t, mux, req, "application/json")
+			if rec.Code != tc.want || fake.describeCalls != 1 || fake.describeRunID != tc.requested {
+				t.Fatalf("status = %d, want %d, describe calls = %d, run ID = %q: %s", rec.Code, tc.want, fake.describeCalls, fake.describeRunID, rec.Body.String())
+			}
+			if tc.want == http.StatusOK {
+				if fake.cancelCalls != 1 || fake.cancelRunID != tc.runID {
+					t.Fatalf("cancel calls = %d, run ID = %q, want one call for %q", fake.cancelCalls, fake.cancelRunID, tc.runID)
+				}
+				var response map[string]string
+				if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil || response["status"] != "cancelled" || response["run_id"] != tc.runID {
+					t.Fatalf("unexpected cancel response: %s, error = %v", rec.Body.String(), err)
+				}
+				return
+			}
+			if fake.cancelCalls != 0 {
+				t.Fatalf("unexpected cancellation: calls = %d, response = %s", fake.cancelCalls, rec.Body.String())
+			}
+			if tc.want == http.StatusConflict {
+				var conflict map[string]string
+				if err := json.Unmarshal(rec.Body.Bytes(), &conflict); err != nil ||
+					conflict["error"] != "cannot cancel workflow with status "+tc.status.String() ||
+					conflict["workflow_id"] != "target" || conflict["run_id"] != tc.runID ||
+					conflict["status"] != enums.WorkflowExecutionStatus_name[int32(tc.status)] {
+					t.Fatalf("unexpected conflict: %s, error = %v", rec.Body.String(), err)
+				}
+			} else if tc.runID == "" {
+				httpresponsetest.AssertError(t, rec, tc.want, "workflow execution is missing a run ID", "", true)
+			} else {
+				httpresponsetest.AssertError(t, rec, tc.want, "unknown workflow execution status", "", true)
+			}
+		})
+	}
+}
+
+func TestCancelClosedWorkflowPlainText(t *testing.T) {
+	_, _, mux := setupScriptServerTest(t)
+	fake := &tenantRunClient{searchAttrData: []byte{}, resolvedRunID: "run"}
+	form := workflowTenantForm(t, map[string]string{"workflow_id": "target"})
+	req := httptest.NewRequestWithContext(temporalutil.WithClient(t.Context(), fake), http.MethodPost, "/api/v1/workflow/cancel", bytes.NewReader(form))
+	req.Header.Set("Content-Type", "multipart/form-data; boundary=tenant-test")
+	rec := httpresponsetest.Serve(t, mux, req, "text/plain")
+	httpresponsetest.AssertError(t, rec, http.StatusConflict, "cannot cancel workflow with status Completed", "", false)
+	if fake.describeCalls != 1 || fake.cancelCalls != 0 {
+		t.Fatalf("describe calls = %d, cancel calls = %d", fake.describeCalls, fake.cancelCalls)
+	}
+}
+
+func TestCancelWorkflowKeepsBackendErrorPrivate(t *testing.T) {
+	logger, logs := httpresponsetest.NewLogger(t)
+	mux := testScriptServerMux(&ScriptServer{logger: logger})
+	const private = "private-cancel-failure"
+	status := enums.WORKFLOW_EXECUTION_STATUS_RUNNING
+	for _, accept := range []string{"text/plain", "application/json"} {
+		fake := &tenantRunClient{searchAttrData: []byte{}, status: &status, resolvedRunID: "run", cancelErr: serviceerror.NewInternal(private)}
+		form := workflowTenantForm(t, map[string]string{"workflow_id": "target"})
+		req := httptest.NewRequestWithContext(temporalutil.WithClient(t.Context(), fake), http.MethodPost, "/api/v1/workflow/cancel", bytes.NewReader(form))
+		req.Header.Set("Content-Type", "multipart/form-data; boundary=tenant-test")
+		mark := logs.Mark()
+		rec := httpresponsetest.Serve(t, mux, req, accept)
+		httpresponsetest.AssertError(t, rec, http.StatusInternalServerError, "Failed to cancel workflow", "", accept == "application/json")
+		httpresponsetest.AssertPrivate(t, logs, mark, private, rec.Body.String())
+	}
+}
+
 func TestWorkflowRunActionsAllowOwner(t *testing.T) {
 	ss, _, mux := setupScriptServerTest(t)
 	ss.m.TenantWorkflowExecutor = workflowexec.NewTenantExecutor(workflowexec.ModeMulti)
@@ -206,7 +309,7 @@ func TestWorkflowRunActionsAllowOwner(t *testing.T) {
 		{"bulk terminate query", http.MethodGet, "/api/v1/script/bulk_terminate_workflow/" + url.PathEscape(tenantRunID), "", nil, func(c *tenantRunClient) int { return c.queryCalls }},
 	} {
 		t.Run(endpoint.name, func(t *testing.T) {
-			fake := &tenantRunClient{}
+			fake := &tenantRunClient{status: new(enums.WORKFLOW_EXECUTION_STATUS_RUNNING), resolvedRunID: "owner-run"}
 			ctx := temporalutil.WithClient(t.Context(), fake)
 			ctx = tenant.NewContext(ctx, &tenant.TenantContext{SelectedTenants: []uuid.UUID{tenantA}, TenantID: "qa-tenant-a"})
 			req := httptest.NewRequestWithContext(ctx, endpoint.method, endpoint.path, bytes.NewReader(endpoint.body))
@@ -310,7 +413,7 @@ func TestSingleTenantRunActionsCheckLegacyOwner(t *testing.T) {
 		{"command", "/api/v1/script/command", "multipart/form-data; boundary=tenant-test", workflowTenantForm(t, map[string]string{"workflow_id": "legacy", "command": "cancel"})},
 	} {
 		t.Run(endpoint.name, func(t *testing.T) {
-			fake := &tenantRunClient{searchAttrData: []byte{}}
+			fake := &tenantRunClient{searchAttrData: []byte{}, status: new(enums.WORKFLOW_EXECUTION_STATUS_RUNNING), resolvedRunID: "legacy-run"}
 			req := httptest.NewRequestWithContext(temporalutil.WithClient(t.Context(), fake), http.MethodPost, endpoint.path, bytes.NewReader(endpoint.body))
 			req.Header.Set("Content-Type", endpoint.contentType)
 			rec := httptest.NewRecorder()

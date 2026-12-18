@@ -1853,6 +1853,10 @@ register_workflow(main_workflow, on_cancel=cancel_handler)
 		t.Errorf("Expected workflow_id '%s', got '%s'", workflowRun.GetID(), cancelResp["workflow_id"])
 	}
 
+	if cancelResp["run_id"] != workflowRun.GetRunID() {
+		t.Errorf("Expected run_id %q, got %q", workflowRun.GetRunID(), cancelResp["run_id"])
+	}
+
 	// Wait for cancellation to complete
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

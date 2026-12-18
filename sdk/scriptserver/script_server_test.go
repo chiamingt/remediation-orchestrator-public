@@ -25,6 +25,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/token"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/httpresponse/httpresponsetest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store/mockstore"
@@ -81,6 +82,7 @@ func setupScriptServerTest(t *testing.T) (*ScriptServer, *mockstore.MockStore, *
 type fakeLaunchClient struct {
 	client.Client
 	launchArgs []any
+	launchErr  error
 }
 
 func (fakeLaunchClient) DescribeWorkflowExecution(context.Context, string, string) (*workflowservice.DescribeWorkflowExecutionResponse, error) {
@@ -89,6 +91,9 @@ func (fakeLaunchClient) DescribeWorkflowExecution(context.Context, string, strin
 
 func (c *fakeLaunchClient) ExecuteWorkflow(_ context.Context, opts client.StartWorkflowOptions, _ any, args ...any) (client.WorkflowRun, error) {
 	c.launchArgs = args
+	if c.launchErr != nil {
+		return nil, c.launchErr
+	}
 	return fakeWorkflowRun{id: opts.ID}, nil
 }
 
@@ -878,10 +883,13 @@ func TestAddNewScriptsBatch_IdenticalToCurrentScriptIsIdempotent(t *testing.T) {
 	}
 }
 
-func TestExecuteScriptEntrypointNullNumericArgs(t *testing.T) {
-	ss, _, mux := setupScriptServerTest(t)
+func TestExecuteScriptEntrypointArguments(t *testing.T) {
+	ss, _, _ := setupScriptServerTest(t)
+	logger, logs := httpresponsetest.NewLogger(t)
+	ss.logger = logger
+	mux := testScriptServerMux(ss)
 	script := `
-def main(seconds, ratio=1.0, payload=None):
+def main(seconds, ratio=1.0, payload=None, label=""):
     """Return the supplied arguments.
 
     Args:
@@ -890,6 +898,7 @@ def main(seconds, ratio=1.0, payload=None):
     Kwargs:
         ratio: float, scaling factor.
         payload: any, optional data.
+        label: string, optional label.
 
     Returns:
         dict: supplied arguments.
@@ -911,6 +920,24 @@ register_workflow(main)
 		wantStatus int
 		wantError  string
 	}{
+		{
+			name:       "required integer is missing",
+			body:       `{}`,
+			wantStatus: http.StatusBadRequest,
+			wantError:  "missing required positional argument: seconds",
+		},
+		{
+			name:       "string supplied for integer",
+			body:       `{"seconds":"abc"}`,
+			wantStatus: http.StatusBadRequest,
+			wantError:  "couldn't validate arg seconds with type int",
+		},
+		{
+			name:       "number supplied for string",
+			body:       `{"seconds":1,"label":42}`,
+			wantStatus: http.StatusBadRequest,
+			wantError:  "couldn't validate arg label with type string",
+		},
 		{
 			name:       "null integer is rejected",
 			body:       `{"seconds":null}`,
@@ -945,32 +972,40 @@ register_workflow(main)
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			temporalClient := &fakeLaunchClient{}
-			ss.m.Client = temporalClient
-			req := httptest.NewRequest(http.MethodPost, "/api/v1/script/numeric_args.star/main", strings.NewReader(test.body))
-			rec := httptest.NewRecorder()
-			mux.ServeHTTP(rec, req)
-
-			if rec.Code != test.wantStatus {
-				t.Errorf("status = %d, want %d: %s", rec.Code, test.wantStatus, rec.Body.String())
-			}
-			if test.wantStatus == http.StatusAccepted {
-				if temporalClient.launchArgs == nil {
-					t.Fatal("valid request did not start a workflow")
+			for _, accept := range []string{"text/plain", "application/json"} {
+				temporalClient := &fakeLaunchClient{}
+				ss.m.Client = temporalClient
+				req := httptest.NewRequest(http.MethodPost, "/api/v1/script/numeric_args.star/main", strings.NewReader(test.body))
+				rec := httpresponsetest.Serve(t, mux, req, accept)
+				if test.wantStatus == http.StatusAccepted {
+					if rec.Code != http.StatusAccepted || temporalClient.launchArgs == nil {
+						t.Fatalf("valid request did not start a workflow: HTTP %d %s", rec.Code, rec.Body.String())
+					}
+					continue
 				}
-			} else {
 				if temporalClient.launchArgs != nil {
-					t.Error("invalid request started a workflow")
+					t.Fatal("invalid request started a workflow")
 				}
-				if strings.Contains(rec.Body.String(), `"workflow_id"`) {
-					t.Error("invalid request returned a workflow ID")
-				}
-				if got := strings.TrimSpace(rec.Body.String()); got != test.wantError {
-					t.Errorf("error = %q, want %q", got, test.wantError)
-				}
+				httpresponsetest.AssertError(t, rec, test.wantStatus, test.wantError, "", accept == "application/json")
 			}
 		})
 	}
+
+	t.Run("workflow start failed", func(t *testing.T) {
+		const private = "private-start-failure"
+		for _, accept := range []string{"text/plain", "application/json"} {
+			temporalClient := &fakeLaunchClient{launchErr: errors.New(private)}
+			ss.m.Client = temporalClient
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/script/numeric_args.star/main", strings.NewReader(`{"seconds":1}`))
+			mark := logs.Mark()
+			rec := httpresponsetest.Serve(t, mux, req, accept)
+			if temporalClient.launchArgs == nil {
+				t.Fatal("valid request did not attempt to start a workflow")
+			}
+			httpresponsetest.AssertError(t, rec, http.StatusInternalServerError, "Failed to start workflow", "", accept == "application/json")
+			httpresponsetest.AssertPrivate(t, logs, mark, private, rec.Body.String())
+		}
+	})
 }
 
 func TestExecuteScriptEntrypointBodyLimit(t *testing.T) {
