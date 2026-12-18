@@ -15,8 +15,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporaltest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/google/uuid"
+	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/workflow"
 )
 
 func TestScriptTransportAndRuntimeContracts(t *testing.T) {
@@ -55,7 +59,19 @@ def numeric(count):
     return count
 register_workflow(numeric)
 `
-	env := NewTestEnvironment(t, WithScript("contracts.star", source))
+	const runningWorkflow = "running-query-contract"
+	env := NewTestEnvironment(t, WithScript("contracts.star", source), WithSetupEnvBeforeWorkerStartHook(func(env *TestEnvironment) error {
+		// Use a native handler so the query can run while the workflow is asleep.
+		env.TemporalWorker.RegisterWorkflow(runningWorkflow, func(ctx workflow.Context) error {
+			if err := workflow.SetQueryHandler(ctx, "current_run:"+scriptrt.WorkFlowQueryName, func() (string, error) {
+				return workflow.GetInfo(ctx).WorkflowExecution.RunID, nil
+			}); err != nil {
+				return err
+			}
+			return workflow.Sleep(ctx, time.Hour)
+		})
+		return nil
+	}))
 	request := func(t *testing.T, method, path, body string) (int, string) {
 		t.Helper()
 		req, err := http.NewRequestWithContext(t.Context(), method, env.ServerURL+path, strings.NewReader(body))
@@ -131,10 +147,52 @@ register_workflow(numeric)
 				t.Fatalf("cancel refusal: HTTP %d %s", answer.StatusCode, content)
 			}
 		}
-		code, body := request(t, http.MethodGet, "/api/v1/script/contracts.star/workflow/status?workflow_id="+wf.GetID(), "")
-		var state struct{ Status string }
-		if err := json.Unmarshal([]byte(body), &state); err != nil || code != 200 || !strings.HasSuffix(state.Status, "COMPLETED") {
-			t.Fatalf("cancel changed completed workflow: HTTP %d %s %v", code, body, err)
+		for _, path := range []string{"workflow/status", "identity/workflow/query"} {
+			code, body := request(t, http.MethodGet, "/api/v1/script/contracts.star/"+path+"?workflow_id="+wf.GetID(), "")
+			var state struct {
+				Status string
+				RunID  string `json:"run_id"`
+			}
+			if err := json.Unmarshal([]byte(body), &state); err != nil || code != http.StatusOK || !strings.HasSuffix(state.Status, "COMPLETED") || state.RunID != wf.GetRunID() {
+				t.Errorf("%s: expected completed run %q, got HTTP %d %s %v", path, wf.GetRunID(), code, body, err)
+			}
+		}
+	})
+	t.Run("running_workflow_run_id", func(t *testing.T) {
+		tc := env.TemporalService.GetClient()
+		wf, err := tc.ExecuteWorkflow(t.Context(), client.StartWorkflowOptions{
+			ID: uuid.NewString(), TaskQueue: env.TemporalWorker.TaskQueue(),
+		}, runningWorkflow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		runID := wf.GetRunID()
+		if runID == "" {
+			t.Fatal("Temporal returned an empty run ID")
+		}
+		defer func() {
+			if err := tc.CancelWorkflow(t.Context(), wf.GetID(), runID); err != nil {
+				t.Errorf("cancel running workflow: %v", err)
+			}
+		}()
+		if err := temporaltest.WaitForTimerStarted(t.Context(), tc, wf); err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{"workflow/status", "current_run/workflow/query"} {
+			for _, suffix := range []string{"", "&run_id=" + runID} {
+				code, body := request(t, http.MethodGet, "/api/v1/script/contracts.star/"+path+"?workflow_id="+wf.GetID()+suffix, "")
+				var state struct {
+					Status      string
+					RunID       string `json:"run_id"`
+					QueryResult string `json:"queryResult"`
+				}
+				if err := json.Unmarshal([]byte(body), &state); err != nil || code != http.StatusOK || state.Status != "WORKFLOW_EXECUTION_STATUS_RUNNING" || state.RunID != runID {
+					t.Fatalf("%s%s: expected running run %q, got HTTP %d %s %v", path, suffix, runID, code, body, err)
+				}
+				if strings.HasSuffix(path, "/query") && state.QueryResult != runID {
+					t.Errorf("query result = %q, want %q", state.QueryResult, runID)
+				}
+			}
 		}
 	})
 	t.Run("sleep_has_real_duration", func(t *testing.T) {

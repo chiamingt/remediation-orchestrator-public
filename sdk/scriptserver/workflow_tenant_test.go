@@ -25,6 +25,7 @@ import (
 	"go.temporal.io/sdk/converter"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/httpresponse/httpresponsetest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
@@ -35,7 +36,10 @@ const tenantRunID = "qa-tenant-a:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa:http/run"
 type tenantRunClient struct {
 	client.Client
 	workflowID     string
+	describeRunID  string
 	queryCalls     int
+	queryRunID     string
+	queryErr       error
 	cancelCalls    int
 	signalCalls    int
 	executeCalls   int
@@ -47,8 +51,9 @@ type tenantRunClient struct {
 	searchAttrData []byte
 }
 
-func (c *tenantRunClient) DescribeWorkflowExecution(_ context.Context, workflowID, _ string) (*workflowservice.DescribeWorkflowExecutionResponse, error) {
+func (c *tenantRunClient) DescribeWorkflowExecution(_ context.Context, workflowID, runID string) (*workflowservice.DescribeWorkflowExecutionResponse, error) {
 	c.describeCalls++
+	c.describeRunID = runID
 	c.workflowID = workflowID
 	if c.describeErr != nil {
 		return nil, c.describeErr
@@ -83,9 +88,10 @@ func (c *tenantRunClient) ExecuteWorkflow(_ context.Context, opts client.StartWo
 	return fakeWorkflowRun{id: opts.ID}, nil
 }
 
-func (c *tenantRunClient) QueryWorkflow(_ context.Context, _, _, _ string, _ ...interface{}) (converter.EncodedValue, error) {
+func (c *tenantRunClient) QueryWorkflow(_ context.Context, _, runID, _ string, _ ...interface{}) (converter.EncodedValue, error) {
 	c.queryCalls++
-	return tenantRunQueryValue{}, nil
+	c.queryRunID = runID
+	return tenantRunQueryValue{}, c.queryErr
 }
 
 type tenantRunQueryValue struct{}
@@ -116,33 +122,77 @@ func TestWorkflowRunHandlersRespectSelectedTenant(t *testing.T) {
 		{"query", "/api/v1/script/qa.star/qa/workflow/query?workflow_id=" + tenantRunID},
 	}
 	for _, endpoint := range paths {
-		for _, selected := range []struct {
-			name string
-			uuid uuid.UUID
-			want int
+		for _, tc := range []struct {
+			name                string
+			tenant              uuid.UUID
+			requested, resolved string
+			want                int
 		}{
-			{"other tenant", tenantB, http.StatusNotFound},
-			{"own tenant", tenantA, http.StatusOK},
+			{"other tenant", tenantB, "", "private-run", http.StatusNotFound},
+			{"current run", tenantA, "", "current-run", http.StatusOK},
+			{"explicit run", tenantA, "specific-run", "specific-run", http.StatusOK},
+			{"missing run ID", tenantA, "", "", http.StatusInternalServerError},
 		} {
-			t.Run(endpoint.name+"/"+selected.name, func(t *testing.T) {
-				fake := &tenantRunClient{}
+			t.Run(endpoint.name+"/"+tc.name, func(t *testing.T) {
+				fake := &tenantRunClient{resolvedRunID: tc.resolved}
 				ctx := temporalutil.WithClient(t.Context(), fake)
-				ctx = tenant.NewContext(ctx, &tenant.TenantContext{SelectedTenants: []uuid.UUID{selected.uuid}})
-				req := httptest.NewRequestWithContext(ctx, http.MethodGet, endpoint.path, nil)
-				req.Header.Set("X-Tenant-UUID", selected.uuid.String())
-				rec := httptest.NewRecorder()
-				mux.ServeHTTP(rec, req)
-				if rec.Code != selected.want {
-					t.Fatalf("status = %d, want %d: %s", rec.Code, selected.want, rec.Body.String())
+				ctx = tenant.NewContext(ctx, &tenant.TenantContext{SelectedTenants: []uuid.UUID{tc.tenant}})
+				path := endpoint.path
+				if tc.requested != "" {
+					path += "&run_id=" + tc.requested
 				}
-				if selected.uuid == tenantB {
-					if fake.queryCalls != 0 || strings.Contains(rec.Body.String(), "tenant-a") {
-						t.Fatalf("cross-tenant data exposed: query calls %d, body %q", fake.queryCalls, rec.Body.String())
+				req := httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil)
+				req.Header.Set("X-Tenant-UUID", tc.tenant.String())
+				rec := httpresponsetest.Serve(t, mux, req, "application/json")
+				if rec.Code != tc.want || fake.describeCalls != 1 || fake.describeRunID != tc.requested {
+					t.Fatalf("status = %d, describe calls = %d, run ID = %q: %s", rec.Code, fake.describeCalls, fake.describeRunID, rec.Body.String())
+				}
+				if tc.want != http.StatusOK {
+					message := "workflow execution is missing a run ID"
+					if tc.want == http.StatusNotFound {
+						message = "workflow not found"
 					}
-				} else if !strings.Contains(rec.Body.String(), tenantRunID) || (endpoint.name == "query" && !strings.Contains(rec.Body.String(), `"owner":"tenant-a"`)) {
-					t.Fatalf("owner response = %q", rec.Body.String())
+					httpresponsetest.AssertError(t, rec, tc.want, message, "", true)
+					if fake.queryCalls != 0 || strings.Contains(rec.Body.String(), "tenant-a") || strings.Contains(rec.Body.String(), "private-run") {
+						t.Fatalf("unexpected query or data: calls %d, body %q", fake.queryCalls, rec.Body.String())
+					}
+					return
+				}
+				var response WorkflowStatusResponse
+				if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil || response.WorkflowID != tenantRunID || response.RunID != tc.resolved || response.Status != "WORKFLOW_EXECUTION_STATUS_COMPLETED" {
+					t.Fatalf("owner response = %q, error = %v", rec.Body.String(), err)
+				}
+				if endpoint.name == "query" && (fake.queryCalls != 1 || fake.queryRunID != tc.resolved || !strings.Contains(rec.Body.String(), `"owner":"tenant-a"`)) {
+					t.Fatalf("query calls = %d, run ID = %q, body = %s", fake.queryCalls, fake.queryRunID, rec.Body.String())
 				}
 			})
+		}
+	}
+}
+
+func TestWorkflowReadsKeepBackendErrorsPrivate(t *testing.T) {
+	logger, logs := httpresponsetest.NewLogger(t)
+	mux := testScriptServerMux(&ScriptServer{logger: logger})
+	const private = "private-workflow-failure"
+	for _, tc := range []struct {
+		path                  string
+		describeErr, queryErr error
+		message               string
+	}{
+		{"workflow/status", serviceerror.NewInternal(private), nil, "Failed to describe workflow"},
+		{"qa/workflow/query", serviceerror.NewInternal(private), nil, "Failed to describe workflow"},
+		{"qa/workflow/query", nil, serviceerror.NewInternal(private), "Failed to query or decode workflow"},
+	} {
+		for _, accept := range []string{"text/plain", "application/json"} {
+			fake := &tenantRunClient{searchAttrData: []byte{}, resolvedRunID: "run", describeErr: tc.describeErr, queryErr: tc.queryErr}
+			req := httptest.NewRequestWithContext(temporalutil.WithClient(t.Context(), fake), http.MethodGet, "/api/v1/script/qa.star/"+tc.path+"?workflow_id=target", nil)
+			mark := logs.Mark()
+			rec := httpresponsetest.Serve(t, mux, req, accept)
+			httpresponsetest.AssertError(t, rec, http.StatusInternalServerError, tc.message, "", accept == "application/json")
+			httpresponsetest.AssertPrivate(t, logs, mark, private, rec.Body.String())
+			if fake.describeCalls != 1 || (tc.describeErr != nil && fake.queryCalls != 0) {
+				t.Fatalf("%s: describe calls = %d, query calls = %d", tc.path, fake.describeCalls, fake.queryCalls)
+			}
 		}
 	}
 }
@@ -266,7 +316,7 @@ func TestWorkflowRunWithoutTenantAttributeIsNotVisibleToOtherTenant(t *testing.T
 		{"legacy default tenant", tenant.DefaultTenantUUID, http.StatusOK},
 	} {
 		t.Run(selected.name, func(t *testing.T) {
-			fake := &tenantRunClient{searchAttrData: []byte{}}
+			fake := &tenantRunClient{searchAttrData: []byte{}, resolvedRunID: "legacy-run"}
 			ctx := temporalutil.WithClient(t.Context(), fake)
 			ctx = tenant.NewContext(ctx, &tenant.TenantContext{SelectedTenants: []uuid.UUID{selected.tenant}})
 			req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/script/qa.star/workflow/status?workflow_id=legacy", nil)
