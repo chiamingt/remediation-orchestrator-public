@@ -108,6 +108,7 @@ type fakeIndexerStore struct {
 	getRunsCutoffs      []time.Time
 	countPendingCutoffs []time.Time
 	updateCalls         []fakeUpdateCall
+	successUpdateErr    error
 }
 
 type fakeUpdateCall struct {
@@ -121,9 +122,13 @@ type fakeTemporalClient struct {
 	client.Client
 	historyLength int64
 	paused        bool
+	describeErr   error
 }
 
 func (c *fakeTemporalClient) DescribeWorkflowExecution(context.Context, string, string) (*workflowservicepb.DescribeWorkflowExecutionResponse, error) {
+	if c.describeErr != nil {
+		return nil, c.describeErr
+	}
 	status := enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING
 	if c.paused {
 		status = enumspb.WORKFLOW_EXECUTION_STATUS_PAUSED
@@ -162,6 +167,9 @@ func (s *fakeIndexerStore) UpdateRun(ctx context.Context, workflowID, runID stri
 		runID:      runID,
 		update:     *update,
 	})
+	if update.IndexingError == nil {
+		return s.successUpdateErr
+	}
 	return nil
 }
 
@@ -449,16 +457,64 @@ func TestIndexBatchActivity_UsesRunScopedTenantContextForErrorWriteback(t *testi
 	}
 }
 
+func TestIndexBatchActivityRetryWriteback(t *testing.T) {
+	closed := time.Now().Add(-time.Hour)
+	missing := serviceerror.NewNotFound("workflow not found")
+	unavailable := errors.New("service unavailable")
+	previous := "previous error"
+	for _, tc := range []struct {
+		name, status, wantStatus string
+		closedAt                 *time.Time
+		describeErr, updateErr   error
+	}{
+		{"write failed", "RUNNING", "INDEXING_ERROR", nil, nil, unavailable},
+		{"completed", "COMPLETED", "COMPLETED", &closed, unavailable, nil},
+		{"continued and missing", "CONTINUED_AS_NEW", "EXPIRED", nil, missing, nil},
+		{"completed and missing", "COMPLETED", "COMPLETED", &closed, missing, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := &IndexerRun{
+				Status: tc.status, CompletedAt: tc.closedAt, HistoryLength: 5,
+				IndexingError: &previous, IndexingRetries: MaxRetryAttempts - 1,
+			}
+			store := &fakeIndexerStore{runs: []*IndexerRun{run}, successUpdateErr: tc.updateErr}
+			temporalClient := &fakeTemporalClient{historyLength: 7, describeErr: tc.describeErr}
+			idx := NewIndexer(store, temporalClient, nil, "test", func(context.Context, *IndexerRun) error {
+				return nil
+			}, DefaultIndexerConfig())
+			executeIndexBatchActivity(t, idx, IndexBatchActivityArgs{})
+			calls := store.updateCalls
+			if tc.updateErr != nil {
+				if len(calls) != 2 {
+					t.Fatalf("got %d updates, want a failed reset followed by an error writeback", len(calls))
+				}
+				reset := calls[0].update
+				if reset.IndexingError != nil || reset.IndexingRetries != 0 || reset.HistoryLength != temporalClient.historyLength {
+					t.Errorf("first update = %+v, want cleared error and retries with current history", reset)
+				}
+			} else if len(calls) != 1 {
+				t.Fatalf("got %d updates, want one error writeback", len(calls))
+			}
+			got := calls[len(calls)-1].update
+			if got.IndexingRetries != MaxRetryAttempts || got.IndexingError == nil || got.Status != tc.wantStatus || got.HistoryLength != 0 {
+				t.Errorf("error writeback = %+v, want %s at retry limit with cleared history", got, tc.wantStatus)
+			}
+			if tc.closedAt != nil && (got.CompletedAt == nil || !got.CompletedAt.Equal(*tc.closedAt)) {
+				t.Errorf("completion time changed from %v to %v", tc.closedAt, got.CompletedAt)
+			}
+			if tc.wantStatus == "EXPIRED" && got.CompletedAt == nil {
+				t.Error("expired run missing completion time")
+			}
+		})
+	}
+}
+
 // TestIndexBatchActivity_TMPRL1100DoesNotShortCircuitToExpired guards against
 // the classifier regressing to treat TMPRL1100 as "not found". TMPRL1100 is a
 // replay-determinism error — the workflow history exists in Temporal, the
 // replayer just can't correlate it to current code. It should flow through
 // the normal retry path (retries++, status stays RUNNING this pass), not the
 // isNotFound short-circuit that would prematurely flip status to EXPIRED.
-//
-// Note: indexWorkflowRun zeroes IndexingRetries at the start of each pass;
-// persistence across ticks happens through the store. So a single activity
-// invocation only ever bumps retries 0 -> 1.
 func TestIndexBatchActivity_TMPRL1100DoesNotShortCircuitToExpired(t *testing.T) {
 	tenantA := uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
 	store := &fakeIndexerStore{

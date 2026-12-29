@@ -377,9 +377,11 @@ func (idx *Indexer) handleIndexingError(ctx context.Context, run *IndexerRun, er
 		retries = MaxRetryAttempts
 		metrics.RecordIndexingExpired(ctx, run.Status, run.MetricAttrs...)
 	} else {
-		retries++
-		// If we've exhausted all retries, mark as INDEXING_ERROR so it doesn't show as "running"
-		if retries >= MaxRetryAttempts {
+		// A manual reindex can start at the retry limit.
+		retries = min(retries+1, MaxRetryAttempts)
+		// Preserve the outcome of this run even when the workflow continued in another run.
+		hasOutcome := isTerminal || status == "CONTINUED_AS_NEW" || status == "EXPIRED"
+		if retries == MaxRetryAttempts && !hasOutcome {
 			status = "INDEXING_ERROR"
 		}
 		metrics.RecordIndexingError(ctx, run.Status, errorType, run.MetricAttrs...)
@@ -569,8 +571,6 @@ func (idx *Indexer) indexWorkflowRun(ctx context.Context, run *IndexerRun) (bool
 	neverAnalyzed := run.LastAnalyzedAt == nil
 	run.LastAnalyzedAt = &now
 	run.IndexedByVersion = IndexerVersion
-	run.IndexingError = nil
-	run.IndexingRetries = 0
 	runCtx := contextForRun(ctx, run)
 
 	historyLength, err := UpdateRunFromWorkflowExecution(ctx, idx.temporalClient, run)
@@ -599,6 +599,9 @@ func (idx *Indexer) indexWorkflowRun(ctx context.Context, run *IndexerRun) (bool
 	}); err != nil {
 		return false, fmt.Errorf("failed to update workflow run: %w", err)
 	}
+	// Even a failed write above needs the previous attempt count for error handling.
+	run.IndexingError = nil
+	run.IndexingRetries = 0
 	return replay, nil
 }
 

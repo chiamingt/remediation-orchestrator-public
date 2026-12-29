@@ -5,11 +5,17 @@ package scriptindexer
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
+	enumspb "go.temporal.io/api/enums/v1"
+	workflowpb "go.temporal.io/api/workflow/v1"
+	workflowservicepb "go.temporal.io/api/workflowservice/v1"
+	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/testsuite"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/indexer"
@@ -960,68 +966,186 @@ func TestBulkInsertNewEvents(t *testing.T) {
 	})
 }
 
-func TestIndexer_ErrorStateResetOnSuccessfulIndexing(t *testing.T) {
-	ctx := context.Background()
+type retryTestClient struct {
+	client.Client
+	describeErr error
+}
+
+func (c *retryTestClient) DescribeWorkflowExecution(_ context.Context, workflowID, _ string) (*workflowservicepb.DescribeWorkflowExecutionResponse, error) {
+	status := enumspb.WORKFLOW_EXECUTION_STATUS_COMPLETED
+	switch workflowID {
+	case "continued":
+		status = enumspb.WORKFLOW_EXECUTION_STATUS_CONTINUED_AS_NEW
+	case "expired":
+		return nil, errors.New("service unavailable")
+	case "retry":
+		if c.describeErr != nil {
+			return nil, c.describeErr
+		}
+		status = enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING
+	}
+	return &workflowservicepb.DescribeWorkflowExecutionResponse{
+		WorkflowExecutionInfo: &workflowpb.WorkflowExecutionInfo{Status: status, HistoryLength: 7},
+	}, nil
+}
+
+func TestIndexerStoresRetryLimit(t *testing.T) {
+	ctx := t.Context()
 	pool := dbtest.NewMaestroTestDB(t)
-	mainStore, _, err := pgxstore.NewPGXStore(ctx, pool.Config().ConnString(), nil, slog.Default())
+	mainStore, closeStore, err := pgxstore.NewPGXStore(ctx, pool.Config().ConnString(), nil, slog.Default())
 	if err != nil {
-		t.Fatalf("Failed to create main store: %v", err)
+		t.Fatal(err)
 	}
-	indexerStore := NewScriptStore(mainStore, pool)
-
-	errorMessage := "previous indexing error"
-	scriptID := uuid.New()
-	workflowRun := &store.WorkflowRun{
-		WorkflowID:        "test-workflow-error-reset",
-		RunID:             "test-run-error-reset",
-		ScriptID:          &scriptID,
-		ScriptName:        "test_script.star",
-		ScriptSHA256:      "test-sha256",
-		Status:            "COMPLETED",
-		StartedAt:         time.Now().Add(-1 * time.Hour),
-		CompletedAt:       func() *time.Time { t := time.Now(); return &t }(),
-		IndexedByVersion:  indexer.IndexerVersion,
-		ExecutionMetadata: []byte(`{}`),
-		IndexingError:     &errorMessage,
-		IndexingRetries:   2,
+	t.Cleanup(closeStore)
+	scripts := NewScriptStore(mainStore, pool)
+	temporal := temporalindexer.NewTemporalStore(mainStore, pool, "test")
+	for _, id := range []string{"retry", "escaped", "expired"} {
+		if _, err := mainStore.InsertWorkflowRun(ctx, id, "run", "test.star", []byte(`{}`), time.Now(), nil, false); err != nil {
+			t.Fatal(err)
+		}
+		if err := mainStore.InsertTemporalWorkflowRun(ctx, id, "run", "test", time.Now(), nil, nil); err != nil {
+			t.Fatal(err)
+		}
 	}
 
-	err = insertTestWorkflowRun(ctx, indexerStore, workflowRun)
-	if err != nil {
-		t.Fatalf("Failed to insert workflow with error state: %v", err)
-	}
+	for name, runs := range map[string]indexer.IndexerStore{"script": scripts, "temporal": temporal} {
+		t.Run(name, func(t *testing.T) {
+			closed := time.Now().Truncate(time.Microsecond)
+			if err := runs.UpdateRun(ctx, "expired", "run", &indexer.IndexerRunUpdate{
+				Status: "EXPIRED", CompletedAt: &closed, LastAnalyzedAt: &closed,
+				IndexingError: stringPtr("workflow not found"), IndexingRetries: indexer.MaxRetryAttempts,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			// A successful automatic pass must clear a previous error.
+			if err := runs.UpdateRun(ctx, "escaped", "run", &indexer.IndexerRunUpdate{
+				Status: "RUNNING", IndexingError: stringPtr("previous error"), IndexingRetries: 2,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			tc := &retryTestClient{}
+			indexFn := func(context.Context, *indexer.IndexerRun) error { return nil }
+			batchSizes := []int{2, 1, 1, 0}
+			recovered := false
+			if runs == scripts {
+				// Describe reports CONTINUED_AS_NEW just before the third COPY failure.
+				if err := insertTestWorkflowRun(ctx, scripts, &store.WorkflowRun{
+					WorkflowID: "continued", RunID: "run", ScriptName: "test.star", ExecutionMetadata: []byte(`{}`),
+					Status: "RUNNING", StartedAt: time.Now(), IndexingRetries: indexer.MaxRetryAttempts - 1,
+					IndexingError: stringPtr("previous error"),
+				}); err != nil {
+					t.Fatal(err)
+				}
+				batchSizes[0]++
+				event := scriptworkflow.NewFunctionReturnEvent("test", []any{`\u0000`})
+				event.SetSequenceID(1)
+				valid := analysisLogForEvents(t, []scriptworkflow.Event{event})
+				// A duplicate sequence forces a real COPY failure.
+				invalid := analysisLogForEvents(t, []scriptworkflow.Event{event, event})
+				indexFn = func(ctx context.Context, run *indexer.IndexerRun) error {
+					if !recovered && (run.WorkflowID == "retry" || run.WorkflowID == "continued") {
+						return scripts.BulkInsertNewEvents(ctx, run.ID, invalid)
+					}
+					return scripts.BulkInsertNewEvents(ctx, run.ID, valid)
+				}
+			} else {
+				tc.describeErr = errors.New("service unavailable")
+			}
+			idx := indexer.NewIndexer(runs, tc, nil, "test", indexFn, indexer.DefaultIndexerConfig())
+			suite := &testsuite.WorkflowTestSuite{}
+			env := suite.NewTestActivityEnvironment()
+			env.RegisterActivity(idx.IndexBatchActivity)
+			env.RegisterActivity(idx.BulkReindexActivity)
+			checkRun := func(id, status string, retries int) *indexer.IndexerRun {
+				t.Helper()
+				got, err := runs.GetIndexerRun(ctx, id, "run")
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantError := retries > 0
+				if got.Status != status || got.IndexingRetries != retries || (got.IndexingError != nil) != wantError || got.LastAnalyzedAt == nil {
+					t.Fatalf("%s: got %+v, want %s with %d retries", id, got, status, retries)
+				}
+				if runs == scripts && wantError && id != "expired" {
+					msg := *got.IndexingError
+					if !strings.Contains(msg, "failed to copy event batch") || !strings.Contains(msg, "SQLSTATE 23505") {
+						t.Errorf("%s: expected duplicate sequence during COPY, got %q", id, msg)
+					}
+				}
+				if runs == scripts {
+					wantLength := int64(7)
+					if retries > 0 {
+						wantLength = 0
+					}
+					if got.HistoryLength != wantLength {
+						t.Errorf("%s history length = %d, want %d", id, got.HistoryLength, wantLength)
+					}
+				}
+				return got
+			}
 
-	if workflowRun.IndexingError == nil || *workflowRun.IndexingError != errorMessage {
-		t.Errorf("Expected indexing error to be set initially")
-	}
-	if workflowRun.IndexingRetries != 2 {
-		t.Errorf("Expected indexing retries to be 2 initially, got %d", workflowRun.IndexingRetries)
-	}
+			// Each activity reloads candidates from the database after the cooldown.
+			cutoff := time.Now().Add(time.Hour)
+			for pass, want := range batchSizes {
+				value, err := env.ExecuteActivity(idx.IndexBatchActivity, indexer.IndexBatchActivityArgs{RunningCooldownCutoff: &cutoff})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var batch indexer.IndexBatchActivityResult
+				if err := value.Get(&batch); err != nil {
+					t.Fatal(err)
+				}
+				if batch.ProcessedCount != want {
+					t.Fatalf("pass %d processed %d runs, want %d", pass+1, batch.ProcessedCount, want)
+				}
+				if pass == 0 {
+					checkRun("escaped", "COMPLETED", 0)
+					if runs == scripts {
+						checkRun("continued", "CONTINUED_AS_NEW", indexer.MaxRetryAttempts)
+					}
+				}
+				if pass+1 < indexer.MaxRetryAttempts {
+					checkRun("retry", "RUNNING", pass+1)
+				} else {
+					checkRun("retry", "INDEXING_ERROR", indexer.MaxRetryAttempts)
+				}
+			}
 
-	now := time.Now()
-	workflowRun.LastAnalyzedAt = &now
-	workflowRun.IndexedByVersion = indexer.IndexerVersion
-	workflowRun.IndexingError = nil
-	workflowRun.IndexingRetries = 0
-
-	err = insertTestWorkflowRun(ctx, indexerStore, workflowRun)
-	if err != nil {
-		t.Fatalf("Failed to update workflow run: %v", err)
-	}
-
-	retrieved, err := indexerStore.GetWorkflowRun(ctx, workflowRun.WorkflowID, workflowRun.RunID)
-	if err != nil {
-		t.Fatalf("Failed to retrieve workflow run: %v", err)
-	}
-
-	if retrieved.IndexingError != nil {
-		t.Errorf("Expected indexing error to be nil after successful indexing, got %v", *retrieved.IndexingError)
-	}
-	if retrieved.IndexingRetries != 0 {
-		t.Errorf("Expected indexing retries to be 0 after successful indexing, got %d", retrieved.IndexingRetries)
-	}
-	if retrieved.LastAnalyzedAt == nil {
-		t.Errorf("Expected last_analyzed_at to be set after successful indexing")
+			recovered = true
+			tc.describeErr = nil
+			value, err := env.ExecuteActivity(idx.BulkReindexActivity, indexer.BulkReindexArgs{
+				Workflows: []indexer.WorkflowIdentifier{
+					{WorkflowID: "expired", RunID: "run"},
+					{WorkflowID: "retry", RunID: "run"},
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var result indexer.BulkReindexResult
+			if err := value.Get(&result); err != nil || result.SuccessCount != 1 || result.FailedCount != 1 {
+				t.Fatalf("manual reindex: %+v, err = %v", result, err)
+			}
+			checkRun("retry", "RUNNING", 0)
+			expired := checkRun("expired", "EXPIRED", indexer.MaxRetryAttempts)
+			if len(result.Errors) != 1 || result.Errors[0].WorkflowID != "expired" || result.Errors[0].Error != *expired.IndexingError {
+				t.Errorf("manual reindex errors = %+v, want persisted error %q for expired run", result.Errors, *expired.IndexingError)
+			}
+			if expired.CompletedAt == nil || !expired.CompletedAt.Equal(closed) {
+				t.Errorf("expired run completion changed from %v to %v", closed, expired.CompletedAt)
+			}
+			if runs == scripts {
+				for _, id := range []string{"escaped", "retry"} {
+					events, err := scripts.GetWorkflowEvents(ctx, id, "run")
+					if err != nil {
+						t.Fatal(err)
+					}
+					if len(events) != 1 || events[0].SequenceID != 1 {
+						t.Errorf("%s: expected one committed event, got %v", id, events)
+					}
+				}
+			}
+		})
 	}
 }
 
