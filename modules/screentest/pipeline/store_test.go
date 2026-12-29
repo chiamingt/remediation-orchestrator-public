@@ -5084,7 +5084,7 @@ func TestResetPipelineTests_AdmitsCanceledParkShape(t *testing.T) {
 // ticked owns no operator state
 func testStoreRefusesUnregisteredScopeAtOverrideAndFilterSites(t *testing.T, pool *pgxpool.Pool) {
 	ctx := ctxWithTenant(t, uuid.New())
-	// a cataloged scope: the catalog no longer answers, the registry does
+	// a scope named in code: only the registry answers for it
 	scope := TouchlessPipelineScope()
 	now := time.Now()
 	sites := map[string]func() error{

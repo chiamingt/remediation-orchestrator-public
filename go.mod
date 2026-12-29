@@ -3,7 +3,7 @@
 
 module github.com/dsx-ai-factory/remediation-orchestrator
 
-go 1.27.3
+go 1.27.5
 
 require (
 	cloud.google.com/go/compute v1.60.0

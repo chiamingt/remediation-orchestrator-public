@@ -86,7 +86,8 @@ func TestDomainFitnessSubjectNamesTheDomainAndEveryMember(t *testing.T) {
 	if want := testDomainSubject("dom1", "d-gone", "d-n1", "d-n2"); !reflect.DeepEqual(subject, want) {
 		t.Errorf("subject = %+v, want %+v", subject, want)
 	}
-	if dispatched := sharedresultstore.DispatchTargets(dispatchNodes([]NodeRef{testRef("n1", "dom1")})); !slices.Contains(dispatched[0].TargetIdentifiers, subject.Members[1].TargetIdentifiers[0]) {
+	ref := testRef("n1", "dom1")
+	if dispatched := sharedresultstore.DispatchTargets([]sharedresultstore.DispatchNode{{Hostname: ref.Hostname, DatacenterNodeID: idsOf([]NodeRef{ref})[0]}}); !slices.Contains(dispatched[0].TargetIdentifiers, subject.Members[1].TargetIdentifiers[0]) {
 		t.Errorf("member %+v is named by an id its dispatch target %+v does not carry", subject.Members[1], dispatched[0])
 	}
 }

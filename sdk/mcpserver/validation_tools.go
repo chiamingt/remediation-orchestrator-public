@@ -263,9 +263,17 @@ type listParam struct {
 
 // setListParams rejects an item that contains a comma, because the module
 // splits the joined value on commas and the item would become two filters.
+// It also rejects an empty list and an empty item, because the module ignores
+// them and the call would return the results without that filter.
 func setListParams(query url.Values, params ...listParam) error {
 	for _, p := range params {
+		if p.values != nil && len(p.values) == 0 {
+			return fmt.Errorf("%s is an empty list. Omit %s to not filter by it", p.name, p.name)
+		}
 		for _, v := range p.values {
+			if strings.TrimSpace(v) == "" {
+				return fmt.Errorf("%s has an empty item. Remove the empty item", p.name)
+			}
 			if strings.Contains(v, ",") {
 				return fmt.Errorf("%s item %q contains a comma. Send each value as a separate item", p.name, v)
 			}

@@ -50,11 +50,16 @@ func newEditHandler(t *testing.T, db *pgxstore.PGXStore, tenantUUID uuid.UUID) (
 
 func editBundleRequest(t *testing.T, handler http.Handler, method string, payload scriptbundle.ScriptBundlePayload, generation int64, wantStatus int) *httptest.ResponseRecorder {
 	t.Helper()
+	return bundleRequest(t, handler, method, "/api/v1/tenant/edit-test/edit/bundle", payload, generation, wantStatus)
+}
+
+func bundleRequest(t *testing.T, handler http.Handler, method, path string, payload scriptbundle.ScriptBundlePayload, generation int64, wantStatus int) *httptest.ResponseRecorder {
+	t.Helper()
 	body, err := json.Marshal(payload)
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := httptest.NewRequest(method, "/api/v1/tenant/edit-test/edit/bundle", bytes.NewReader(body))
+	request := httptest.NewRequest(method, path, bytes.NewReader(body))
 	request.Header.Set("Content-Type", scriptbundleapi.MediaType)
 	request.Header.Set("If-Match", scriptbundleapi.GenerationETag(generation))
 	response := httptest.NewRecorder()

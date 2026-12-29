@@ -16,6 +16,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/fileutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/httpresponse"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/queryparam"
 )
 
 // runArtifactResponse is one run-level artifact of an orchestration. Location
@@ -85,12 +86,12 @@ func (m *Module) RunArtifacts(ctx context.Context, workflowID string, query url.
 		return RunArtifactsPage{}, badRequest(err)
 	}
 
-	page, err := parsePositiveIntParam(query, "page", 1, results.MaxPage)
+	page, err := queryparam.PositiveInt(query, "page", 1, results.MaxPage)
 	if err != nil {
 		return RunArtifactsPage{}, badRequest(err)
 	}
 
-	pageSize, err := parsePositiveIntParam(query, "page_size", apiScreenTestDefaultPageSize, results.MaxPageSize)
+	pageSize, err := queryparam.PositiveInt(query, "page_size", apiScreenTestDefaultPageSize, results.MaxPageSize)
 	if err != nil {
 		return RunArtifactsPage{}, badRequest(err)
 	}

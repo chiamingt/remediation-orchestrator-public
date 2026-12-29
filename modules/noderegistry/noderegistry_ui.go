@@ -56,6 +56,7 @@ func newNoderegistryUI(nrStore *NodeRegistryStore, entrypointStore store.Store) 
 
 func (n *Module) RegisterAuthorizedRoutes(mux *authz.AuthorizedMux) {
 	newNoderegistryUI(n.store, n.entrypointStore).registerRoutes(mux)
+	n.registerAPIRoutes(mux, slog.Default())
 }
 
 func (ui *noderegistryUI) registerRoutes(mux *authz.AuthorizedMux) {

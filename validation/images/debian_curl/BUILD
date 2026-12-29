@@ -99,7 +99,10 @@ oci_image(
         ":nro_apt_packages",
         ":bin_symlinks",
     ],
-    visibility = ["//cmd/maestro:__pkg__"],
+    visibility = [
+        "//cmd/agent:__pkg__",
+        "//cmd/maestro:__pkg__",
+    ],
 )
 
 runtime_test(

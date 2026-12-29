@@ -85,6 +85,7 @@ func TestPipelineEligibleNodesFilterStarlarkHelpers(t *testing.T) {
 	}
 
 	m := &Module{config: &ModuleConfig{}}
+	stubPipelineRegistry(env, m, pipeline.TouchlessPipelineScope(), pipeline.TouchlessPipelineSpecScope())
 	m.appendPipelineEligibleNodesFilterFn = temporalutil.NewExecuteActivityFunc(
 		"screentest",
 		"append_pipeline_eligible_nodes_filter",
@@ -354,6 +355,7 @@ func TestPipelineDomainThresholdOverrideStarlarkHelpers(t *testing.T) {
 	}
 
 	m := &Module{config: &ModuleConfig{}}
+	stubPipelineRegistry(env, m, pipeline.TouchlessPipelineScope(), pipeline.TouchlessPipelineSpecScope())
 	m.createPipelineDomainThresholdOverrideFn = temporalutil.NewExecuteActivityFunc(
 		"screentest",
 		"create_pipeline_domain_threshold_override",
@@ -856,83 +858,6 @@ func TestNewPipelineResetResult(t *testing.T) {
 	if len(sparse.ResetHostnamesDetails) != 1 || sparse.ResetHostnamesDetails[0]["outcome"] != outcomeCleared {
 		t.Errorf("ResetHostnamesDetails = %v, want a single cleared entry", sparse.ResetHostnamesDetails)
 	}
-}
-
-func TestBatchApplyNodeTransitionMethod(t *testing.T) {
-	setup := func(t *testing.T, result *pipeline.BatchApplyNodeTransitionResult, activityErr error) (*testsuite.TestWorkflowEnvironment, *Module, *[]pipeline.BatchApplyNodeTransitionArgs) {
-		t.Helper()
-		testSuite := &testsuite.WorkflowTestSuite{}
-		env := testSuite.NewTestWorkflowEnvironment()
-		var calls []pipeline.BatchApplyNodeTransitionArgs
-		m := &Module{
-			batchApplyNodeTransitionFn: temporalutil.NewExecuteActivityFunc[pipeline.BatchApplyNodeTransitionArgs, pipeline.BatchApplyNodeTransitionResult](
-				"screentest", "batch_apply_node_transition", nil, temporalutil.DefaultFastTimeout),
-		}
-		env.RegisterActivityWithOptions(
-			func(_ context.Context, args pipeline.BatchApplyNodeTransitionArgs) (*pipeline.BatchApplyNodeTransitionResult, error) {
-				calls = append(calls, args)
-				if activityErr != nil {
-					return nil, activityErr
-				}
-				return result, nil
-			},
-			activity.RegisterOptions{Name: "screentest/batch_apply_node_transition"},
-		)
-		return env, m, &calls
-	}
-
-	domain := "d001"
-	args := pipeline.BatchApplyNodeTransitionArgs{
-		Transition: pipeline.NodeTransitionArgs{
-			PipelineRunID:  42,
-			TransitionType: pipeline.NodeTransitionPhasePassed,
-			Phase:          pipeline.PhaseSNST,
-			ReasonCode:     pipeline.ReasonCodeNone,
-		},
-		State: pipeline.NodeStateArgs{
-			CurrentPhase:       pipeline.PhaseSNST,
-			CurrentPhaseStatus: pipeline.PhaseStatusPassed,
-			NextStep:           pipeline.PhaseMNST,
-		},
-		Nodes: []pipeline.BatchNodeTransitionNode{{Hostname: "n1", DomainName: &domain}},
-	}
-
-	t.Run("passes args and result through unchanged", func(t *testing.T) {
-		want := &pipeline.BatchApplyNodeTransitionResult{UnwrittenNodes: pipeline.UnwrittenNodes{SkippedHostnames: []string{"n2"}}}
-		env, m, calls := setup(t, want, nil)
-
-		env.ExecuteWorkflow(func(ctx workflow.Context) (*pipeline.BatchApplyNodeTransitionResult, error) {
-			return m.BatchApplyNodeTransition(ctx, args)
-		})
-		if err := env.GetWorkflowError(); err != nil {
-			t.Fatalf("BatchApplyNodeTransition: %v", err)
-		}
-		var got pipeline.BatchApplyNodeTransitionResult
-		if err := env.GetWorkflowResult(&got); err != nil {
-			t.Fatalf("result: %v", err)
-		}
-		if len(*calls) != 1 {
-			t.Fatalf("activity calls = %d, want 1", len(*calls))
-		}
-		call := (*calls)[0]
-		if call.Transition.PipelineRunID != 42 || call.Transition.TransitionType != pipeline.NodeTransitionPhasePassed ||
-			call.State.NextStep != pipeline.PhaseMNST || len(call.Nodes) != 1 || call.Nodes[0].Hostname != "n1" {
-			t.Errorf("activity args = %+v, want the caller's args unchanged", call)
-		}
-		if len(got.SkippedHostnames) != 1 || got.SkippedHostnames[0] != "n2" {
-			t.Errorf("result = %+v, want the activity's result unchanged", got)
-		}
-	})
-
-	t.Run("propagates activity errors", func(t *testing.T) {
-		env, m, _ := setup(t, nil, fmt.Errorf("store unreachable"))
-		env.ExecuteWorkflow(func(ctx workflow.Context) (*pipeline.BatchApplyNodeTransitionResult, error) {
-			return m.BatchApplyNodeTransition(ctx, args)
-		})
-		if env.GetWorkflowError() == nil {
-			t.Error("a write error was swallowed")
-		}
-	})
 }
 
 func TestSharedPipelineApplyTransitionBatchLeavesUnresolvableDomainBlank(t *testing.T) {

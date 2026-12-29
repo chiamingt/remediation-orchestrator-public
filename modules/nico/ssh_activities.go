@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -49,13 +48,9 @@ const (
 // tests can shorten it.
 var sshContactBudget = 30 * time.Minute
 
-// Cleanup failures recorded on this side; the remote script only prints
-// sshexec.Outcome* values.
-const (
-	sshCleanupOutcomeConnectionFailure  = "connection_failure"
-	sshCleanupOutcomeExecutionFailure   = "execution_failure"
-	sshCleanupOutcomeTerminationFailure = "termination_failure"
-)
+// A failed dial never reaches sshexec.RunCleanup, which records every other
+// label on this counter.
+const sshCleanupOutcomeConnectionFailure = "connection_failure"
 
 // Outcomes for the maestro_nico_ssh_dials_total counter. "exhausted" means
 // the Agent's tunnel cap is smaller than the current fan-out.
@@ -448,24 +443,13 @@ func (a *activities) CancelSSHBashActivity(ctx context.Context, args CancelSSHBa
 	defer closeClient()
 
 	executor := &sshexec.Executor{Client: client, Logger: activity.GetLogger(ctx), RetryWait: a.sshConfig.commandRetryWait()}
-	result, err := executor.ExecuteDirectly(tunnelCtx, sshexec.TerminationCommand(managementDirectory, args.KeepDescendantsAlive, 0))
+	outcome, err := sshexec.RunCleanup(tunnelCtx, executor, sshexec.CleanupOptions{
+		ManagementDirectory:   managementDirectory,
+		KeepDescendantsAlive:  args.KeepDescendantsAlive,
+		NonRetryableErrorType: nicoSSHCleanupFailedErrorType,
+	}, func(label string) { a.recordSSHCleanup(ctx, label) })
 	if err != nil {
-		a.recordSSHCleanup(ctx, sshCleanupOutcomeExecutionFailure)
-		return nil, fmt.Errorf("execute SSH cancellation cleanup: %w", err)
+		return nil, err
 	}
-	outcome := strings.TrimSpace(result.Stdout)
-	if result.ExitCode != 0 {
-		a.recordSSHCleanup(ctx, sshCleanupOutcomeTerminationFailure)
-		return nil, temporal.NewNonRetryableApplicationError(
-			"remote command cancellation cleanup failed", nicoSSHCleanupFailedErrorType,
-			fmt.Errorf("cleanup exited with status %d: %s", result.ExitCode, strings.TrimSpace(result.Stderr)))
-	}
-	if !sshexec.IsCleanupOutcome(outcome) {
-		a.recordSSHCleanup(ctx, sshCleanupOutcomeExecutionFailure)
-		return nil, temporal.NewNonRetryableApplicationError(
-			"remote command cancellation cleanup returned an invalid outcome", nicoSSHCleanupFailedErrorType,
-			errors.New("invalid cleanup outcome"))
-	}
-	a.recordSSHCleanup(ctx, outcome)
 	return &CancelSSHBashResult{Outcome: outcome}, nil
 }

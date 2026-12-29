@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/httpresponse"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/queryparam"
 )
 
 // runResponse is one screen test orchestration run.
@@ -84,12 +85,12 @@ func (m *Module) Runs(ctx context.Context, query url.Values) (RunsPage, error) {
 		return RunsPage{}, badRequest(err)
 	}
 
-	page, err := parsePositiveIntParam(query, "page", 1, orchRunsMaxPage)
+	page, err := queryparam.PositiveInt(query, "page", 1, orchRunsMaxPage)
 	if err != nil {
 		return RunsPage{}, badRequest(err)
 	}
 
-	pageSize, err := parsePositiveIntParam(query, "page_size", apiScreenTestDefaultPageSize, orchRunsMaxPageSize)
+	pageSize, err := queryparam.PositiveInt(query, "page_size", apiScreenTestDefaultPageSize, orchRunsMaxPageSize)
 	if err != nil {
 		return RunsPage{}, badRequest(err)
 	}
@@ -99,23 +100,23 @@ func (m *Module) Runs(ctx context.Context, query url.Values) (RunsPage, error) {
 		return RunsPage{}, badRequest(err)
 	}
 
-	scriptNames, err := parseCSVParam(query, "script_name")
+	scriptNames, err := queryparam.CSV(query, "script_name")
 	if err != nil {
 		return RunsPage{}, badRequest(err)
 	}
-	entrypointNames, err := parseCSVParam(query, "entrypoint_name")
+	entrypointNames, err := queryparam.CSV(query, "entrypoint_name")
 	if err != nil {
 		return RunsPage{}, badRequest(err)
 	}
-	requestedBy, err := parseCSVParam(query, "requested_by")
+	requestedBy, err := queryparam.CSV(query, "requested_by")
 	if err != nil {
 		return RunsPage{}, badRequest(err)
 	}
-	tags, err := parseCSVParam(query, "tags")
+	tags, err := queryparam.CSV(query, "tags")
 	if err != nil {
 		return RunsPage{}, badRequest(err)
 	}
-	workflowIDs, err := parseCSVParam(query, "workflow_id")
+	workflowIDs, err := queryparam.CSV(query, "workflow_id")
 	if err != nil {
 		return RunsPage{}, badRequest(err)
 	}

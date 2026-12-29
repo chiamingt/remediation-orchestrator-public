@@ -234,10 +234,11 @@ def prepare(api, tag):
     )
 
 
-def validate_patch_base(api, version):
+def previous_stable_tag(version):
+    """Find the patch predecessor, or return None for a minor release."""
     major, minor, patch = map(int, version.split("."))
     if patch == 0:
-        return
+        return None
     previous_stable = []
     for tag, base, rc in release_tags():
         if rc is None and base.startswith(f"{major}.{minor}."):
@@ -246,7 +247,13 @@ def validate_patch_base(api, version):
                 previous_stable.append((previous_patch, tag))
     if not previous_stable:
         raise ValueError(f"patch release v{version} requires an earlier stable tag in {major}.{minor}")
-    previous_tag = max(previous_stable)[1]
+    return max(previous_stable)[1]
+
+
+def validate_patch_base(api, version):
+    previous_tag = previous_stable_tag(version)
+    if previous_tag is None:
+        return
     previous_sha = api.ref("tags/" + previous_tag)
     first_candidate = api.ref(f"tags/v{version}-rc.1")
     if not previous_sha or not first_candidate or not ancestor(previous_sha, first_candidate):
@@ -302,6 +309,13 @@ def check_candidate(api, tag):
         "codeql.yml",
     ):
         api.request("POST", f"/actions/workflows/{workflow}/dispatches", {"ref": tag})
+    # Run the trusted publisher on main with the verified candidate revision.
+    if version != "0.0.0":
+        api.request(
+            "POST",
+            "/actions/workflows/dsx-publish.yml/dispatches",
+            {"ref": "main", "inputs": {"tag": tag, "sha": result["sha"]}},
+        )
     return result
 
 

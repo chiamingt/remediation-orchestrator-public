@@ -11,6 +11,7 @@ import {
 import { expectNotification, expectPageHeader } from '@/utils/assertions'
 import { withExpectedConsoleErrors } from '@/utils/expect-console-errors'
 import { workflowAnalysisProductionSanitizedBase64 } from '@/fixtures/workflow_analysis_production_sanitized'
+import type { Locator } from '@playwright/test'
 
 type WorkflowAnalysisEvent = {
     sequence_id: number
@@ -40,6 +41,13 @@ type WorkflowNavigationState = {
     requestedSequenceID: string | undefined
     sourceName: string | undefined
     timelineSequenceID: string | undefined
+}
+
+// The collapse button of a timeline row sits where the call started and handles
+// its own clicks. A click on the middle of the row hits it in some runs, so click
+// next to the row number, which the button never reaches.
+async function clickTimelineRow(row: Locator) {
+    await row.click({ position: { x: 48, y: 18 } })
 }
 
 async function loadProductionDerivedAnalysis() {
@@ -893,10 +901,11 @@ test.describe('Script Explorer', () => {
         await timelineFilters.getByTestId('timeline-filter-clear').click()
         await expect(eventTypeFilter).toHaveValue('')
 
-        await timeline
-            .getByTestId('timeline-row')
-            .filter({ hasText: 'analysis_helper' })
-            .click()
+        await clickTimelineRow(
+            timeline
+                .getByTestId('timeline-row')
+                .filter({ hasText: 'analysis_helper' })
+        )
         const timelineItemDetails = timeline.getByRole('complementary', {
             name: 'Timeline item details',
         })
@@ -1670,7 +1679,7 @@ test.describe('Script Explorer', () => {
         const helperRow = timeline
             .getByTestId('timeline-row')
             .filter({ hasText: 'analysis_helper' })
-        await helperRow.click()
+        await clickTimelineRow(helperRow)
         expect(analysis).toBeDefined()
         const mainIndex = analysis!.events.findIndex(function isMain(event) {
             return (

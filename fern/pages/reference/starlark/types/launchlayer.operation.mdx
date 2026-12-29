@@ -1,0 +1,64 @@
+---
+title: "launchlayer.Operation"
+---
+
+{/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */}
+
+import { StarlarkMember } from "../../../../components/StarlarkMember";
+
+An asynchronous LaunchLayer lifecycle operation.
+
+## Members
+
+- [action](#action)
+- [error_code](#error_code)
+- [instance_id](#instance_id)
+- [operation_id](#operation_id)
+- [retryable](#retryable)
+- [stage](#stage)
+- [status](#status)
+
+## action
+
+<StarlarkMember signature="launchlayer.Operation.action" type="string">
+Requested lifecycle action.
+</StarlarkMember>
+
+## error_code
+
+<StarlarkMember signature="launchlayer.Operation.error_code" type="string">
+Machine-readable error code when present.
+</StarlarkMember>
+
+## instance_id
+
+<StarlarkMember signature="launchlayer.Operation.instance_id" type="string">
+Compute instance ID.
+</StarlarkMember>
+
+## operation_id
+
+<StarlarkMember signature="launchlayer.Operation.operation_id" type="string">
+Caller-chosen retry key.
+</StarlarkMember>
+
+## retryable
+
+<StarlarkMember signature="launchlayer.Operation.retryable" type="bool">
+Provider retry hint, or None when omitted.
+</StarlarkMember>
+
+## stage
+
+<StarlarkMember signature="launchlayer.Operation.stage" type="string">
+Informational provider execution stage.
+</StarlarkMember>
+
+## status
+
+<StarlarkMember signature="launchlayer.Operation.status" type="string">
+QUEUED, RUNNING, SUCCEEDED, FAILED, or NEEDS\_ATTENTION.
+</StarlarkMember>

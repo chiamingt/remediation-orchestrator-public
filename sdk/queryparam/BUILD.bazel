@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "queryparam",
+    srcs = ["queryparam.go"],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/queryparam",
+    visibility = ["//visibility:public"],
+    deps = ["//sdk/sliceutil"],
+)
+
+go_test(
+    name = "queryparam_test",
+    srcs = ["queryparam_test.go"],
+    embed = [":queryparam"],
+)

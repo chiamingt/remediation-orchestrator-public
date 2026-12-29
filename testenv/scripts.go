@@ -29,6 +29,10 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptworkflow"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/toposort"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
@@ -120,54 +124,64 @@ func (env *Environment) AddScriptWithTenant(scriptName, script, tenantUUID strin
 	return nil
 }
 
-// AddScriptsBatch uploads multiple scripts in one call via the batch API.
-// The server handles topo-sorting so scripts can be provided in any order.
-// Returns the list of applied scripts and any per-script errors.
-func (env *Environment) AddScriptsBatch(scripts map[string]string) ([]string, map[string]string, error) {
-	type batchScript struct {
-		Name    string `json:"name"`
-		Content string `json:"content"`
+// SeedScripts installs test fixtures in dependency order without adopting a
+// bundle release. Each script is uploaded separately to the default tenant.
+func (env *Environment) SeedScripts(scripts map[string]string) error {
+	deps := make(map[string][]string, len(scripts))
+	for name, source := range scripts {
+		names, err := scriptrt.ExtractLoadScriptNames(name, source)
+		if err != nil {
+			return fmt.Errorf("parse fixture %q: %w", name, err)
+		}
+		deps[name] = names
 	}
-	type batchRequest struct {
-		Scripts []batchScript `json:"scripts"`
-	}
-	type batchResponse struct {
-		Applied []string          `json:"applied"`
-		Errors  map[string]string `json:"errors,omitempty"`
-	}
-
-	req := batchRequest{Scripts: make([]batchScript, 0, len(scripts))}
-	for name, content := range scripts {
-		req.Scripts = append(req.Scripts, batchScript{Name: name, Content: content})
-	}
-
-	body, err := json.Marshal(req)
+	order, err := toposort.Sort(deps)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to marshal batch request: %w", err)
+		return fmt.Errorf("order script fixtures: %w", err)
 	}
 
-	batchURL, err := url.JoinPath(env.ServerURL, "api/v1/script/batch")
+	ctx := tenantcontext.WithTenantUUIDInContext(env.ctx, tenant.DefaultTenantUUID.String())
+	for _, name := range order {
+		current, err := env.fixtureIsCurrent(ctx, name, scripts[name], deps[name])
+		if err != nil {
+			return fmt.Errorf("check fixture %q: %w", name, err)
+		}
+		if current {
+			continue
+		}
+		if err := env.AddScriptWithTenant(name, scripts[name], ""); err != nil {
+			return fmt.Errorf("install fixture %q: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func (env *Environment) fixtureIsCurrent(ctx context.Context, name, source string, deps []string) (bool, error) {
+	latest, err := env.Store.GetLatestVersionOfScript(ctx, name)
+	if errors.Is(err, store.ErrRowNotFound) {
+		return false, nil
+	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to join url path: %w", err)
+		return false, err
+	}
+	if latest.ContentsSHA256 != scriptrt.ContentsToHash(source) {
+		return false, nil
 	}
 
-	resp, err := http.Post(batchURL, "application/json", bytes.NewReader(body))
+	// An unchanged script still needs a new revision if any load() target changed.
+	current, err := env.Store.GetScriptDependencies(ctx, latest.ID)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to post batch scripts: %w", err)
+		return false, err
 	}
-	defer resp.Body.Close()
-
-	respBody, _ := io.ReadAll(resp.Body)
-	var batchResp batchResponse
-	if err := json.Unmarshal(respBody, &batchResp); err != nil {
-		return nil, nil, fmt.Errorf("failed to unmarshal batch response (status %d): %s", resp.StatusCode, string(respBody))
+	want := make([]scriptrt.DependencyEdge, len(deps))
+	for i, dep := range deps {
+		script, err := env.Store.GetLatestVersionOfScript(ctx, dep)
+		if err != nil {
+			return false, fmt.Errorf("resolve dependency %q: %w", dep, err)
+		}
+		want[i] = scriptrt.DependencyEdge{Name: dep, DependencyScriptID: script.ID}
 	}
-
-	if resp.StatusCode != http.StatusOK {
-		return batchResp.Applied, batchResp.Errors, fmt.Errorf("batch API returned status %d", resp.StatusCode)
-	}
-
-	return batchResp.Applied, batchResp.Errors, nil
+	return scriptrt.DependencyEdgesEqual(current, want), nil
 }
 
 func (env *Environment) DeleteScript(scriptName string) error {

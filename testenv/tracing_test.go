@@ -81,14 +81,16 @@ func TestTracingAcrossApplicationClients(t *testing.T) {
 				cfg.Services, cfg.MockDB = services, false
 			}
 			env, err := New(ctx, slogt.New(t), cfg)
+			if env != nil {
+				t.Cleanup(func() {
+					if closeErr := env.Close(); closeErr != nil {
+						t.Error(closeErr)
+					}
+				})
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() {
-				if closeErr := env.Close(); closeErr != nil {
-					t.Error(closeErr)
-				}
-			})
 			run, err := env.TemporalService.GetClient().ExecuteWorkflow(tenantcontext.WithTenantIDInContext(ctx, "trace-tenant"), client.StartWorkflowOptions{TaskQueue: env.TemporalWorker.TaskQueue()}, "observe")
 			if err != nil {
 				t.Fatal(err)
@@ -156,14 +158,16 @@ def outer(value):
 register_workflow(outer)
 `
 	env, err := New(ctx, slogt.New(t), Config{TestName: t.Name(), MockDB: true, TracingInterceptor: tracing, TraceScriptFunctions: true, Scripts: map[string]string{"trace.star": script}})
+	if env != nil {
+		t.Cleanup(func() {
+			if closeErr := env.Close(); closeErr != nil {
+				t.Error(closeErr)
+			}
+		})
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if closeErr := env.Close(); closeErr != nil {
-			t.Error(closeErr)
-		}
-	})
 	run, err := env.StartWorkflow("trace.star", "outer", map[string]any{"value": "synthetic-private-payload"}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -242,14 +246,16 @@ register_workflow(outer)
 		Scripts:           map[string]string{"rejected.star": script},
 		AdditionalModules: []scriptrt.ModuleOptions{scriptrt.WithModule("guard", guard)},
 	})
+	if env != nil {
+		t.Cleanup(func() {
+			if closeErr := env.Close(); closeErr != nil {
+				t.Error(closeErr)
+			}
+		})
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if closeErr := env.Close(); closeErr != nil {
-			t.Error(closeErr)
-		}
-	})
 	run, err := env.TemporalService.GetClient().ExecuteWorkflow(ctx,
 		client.StartWorkflowOptions{TaskQueue: env.TemporalWorker.TaskQueue()}, core.ScriptWorkflowName,
 		&core.ScriptWorkflowArgs{ScriptName: "rejected.star", FunctionName: "outer", FunctionArgs: &scriptrt.Args{}, BoundHistory: true},

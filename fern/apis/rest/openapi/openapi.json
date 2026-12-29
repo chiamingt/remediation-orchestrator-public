@@ -1,39 +1,6 @@
 {
   "basePath": "/",
   "definitions": {
-    "AddNewScriptsBatchRequest": {
-      "properties": {
-        "scripts": {
-          "items": {
-            "$ref": "#/definitions/AddNewScriptsBatchScript"
-          },
-          "type": "array"
-        }
-      },
-      "type": "object"
-    },
-    "AddNewScriptsBatchResponse": {
-      "properties": {
-        "applied": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        }
-      },
-      "type": "object"
-    },
-    "AddNewScriptsBatchScript": {
-      "properties": {
-        "content": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        }
-      },
-      "type": "object"
-    },
     "ClassificationCategoryOption": {
       "properties": {
         "label": {
@@ -41,6 +8,58 @@
         },
         "value": {
           "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "DatacenterNode": {
+      "properties": {
+        "categories": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "cluster_id": {
+          "type": "string"
+        },
+        "datacenter_node_id": {
+          "type": "string"
+        },
+        "hostname": {
+          "type": "string"
+        },
+        "identifiers": {
+          "additionalProperties": {
+            "$ref": "#/definitions/SystemNodeIdentifier"
+          },
+          "type": "object"
+        },
+        "ip": {
+          "type": "string"
+        },
+        "sync": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/SyncInfo"
+            }
+          ],
+          "description": "Sync status information - track identifier freshness"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "tenant_uuid": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer"
         }
       },
       "type": "object"
@@ -243,6 +262,29 @@
       },
       "type": "object"
     },
+    "NodesPage": {
+      "properties": {
+        "data": {
+          "items": {
+            "$ref": "#/definitions/DatacenterNode"
+          },
+          "type": "array"
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "page": {
+          "type": "integer"
+        },
+        "page_size": {
+          "type": "integer"
+        },
+        "total_count": {
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "PageDescriptor": {
       "properties": {
         "index": {
@@ -404,6 +446,58 @@
         },
         "updated_at": {
           "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "SyncInfo": {
+      "properties": {
+        "last_synced_at": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/SyncStatus"
+        },
+        "synced_by": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "SyncStatus": {
+      "enum": [
+        "current",
+        "stale",
+        "unknown"
+      ],
+      "type": "string",
+      "x-enum-comments": {
+        "SyncStatusCurrent": "Identifiers are fresh/up-to-date",
+        "SyncStatusStale": "Identifiers haven't been updated recently",
+        "SyncStatusUnknown": "Never been synced or status unclear"
+      },
+      "x-enum-varnames": [
+        "SyncStatusCurrent",
+        "SyncStatusStale",
+        "SyncStatusUnknown"
+      ]
+    },
+    "SystemNodeIdentifier": {
+      "properties": {
+        "datacenter_node_id": {
+          "type": "string"
+        },
+        "system_name": {
+          "type": "string"
+        },
+        "system_node_id": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer"
         }
       },
       "type": "object"
@@ -2478,6 +2572,107 @@
         ]
       }
     },
+    "/api/v1/noderegistry/nodes": {
+      "get": {
+        "description": "Returns the latest record of each node in the node registry, sorted by hostname. By default, the result has only the nodes that the most recent registry sync reported (sync_status \"current\"). When sync_status is \"any\", the result has the current nodes first, sorted by hostname, and then the stale and unknown nodes, sorted by hostname.",
+        "parameters": [
+          {
+            "description": "Comma-separated hostnames (exact match)",
+            "in": "query",
+            "name": "hostname",
+            "type": "string"
+          },
+          {
+            "description": "Comma-separated datacenter node IDs (exact match)",
+            "in": "query",
+            "name": "datacenter_node_id",
+            "type": "string"
+          },
+          {
+            "description": "System name of the system_node_id values, for example slurm. Requires system_node_id.",
+            "in": "query",
+            "name": "system_name",
+            "type": "string"
+          },
+          {
+            "description": "Comma-separated node IDs in the system that system_name identifies (exact match). Requires system_name.",
+            "in": "query",
+            "name": "system_node_id",
+            "type": "string"
+          },
+          {
+            "description": "Comma-separated tags. A node matches when it has all of these tags.",
+            "in": "query",
+            "name": "tags",
+            "type": "string"
+          },
+          {
+            "description": "Comma-separated categories. A node matches when it has one or more of these categories.",
+            "in": "query",
+            "name": "categories",
+            "type": "string"
+          },
+          {
+            "default": "current",
+            "description": "Sync status filter",
+            "enum": [
+              "current",
+              "stale",
+              "unknown",
+              "any"
+            ],
+            "in": "query",
+            "name": "sync_status",
+            "type": "string"
+          },
+          {
+            "default": 1,
+            "description": "1-based page number",
+            "in": "query",
+            "maximum": 10000,
+            "minimum": 1,
+            "name": "page",
+            "type": "integer"
+          },
+          {
+            "default": 100,
+            "description": "Records per page",
+            "in": "query",
+            "maximum": 200,
+            "minimum": 1,
+            "name": "page_size",
+            "type": "integer"
+          }
+        ],
+        "produces": [
+          "application/json"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "schema": {
+              "$ref": "#/definitions/NodesPage"
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/ErrorBody"
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "schema": {
+              "$ref": "#/definitions/ErrorBody"
+            }
+          }
+        },
+        "summary": "List node registry records",
+        "tags": [
+          "registry"
+        ]
+      }
+    },
     "/api/v1/screen-test/metrics/catalog": {
       "get": {
         "description": "Returns every test name with numeric metrics ingested inside the catalog lookback window, mapped to that test's metric names sorted alphabetically. The window is measured from when Remediation Orchestrator recorded a result, not from when the test ran, and lookback_days reports its length in days. Names are exact and case-sensitive: they are the values to pass as test_name and metric_name to /api/v1/screen-test/metrics/data. Results are scoped to the caller's tenant.",
@@ -3243,58 +3438,6 @@
         "summary": "List screen test results",
         "tags": [
           "screen-test"
-        ]
-      }
-    },
-    "/api/v1/script/batch": {
-      "post": {
-        "consumes": [
-          "application/json"
-        ],
-        "description": "Uploads multiple scripts atomically. The server parses load() deps, validates all scripts, topo-sorts in-batch dependencies, and persists in order. If any script fails validation, the entire batch is rejected. Dependencies not present in the batch must already exist in storage.",
-        "parameters": [
-          {
-            "description": "Batch of scripts",
-            "in": "body",
-            "name": "body",
-            "required": true,
-            "schema": {
-              "$ref": "#/definitions/AddNewScriptsBatchRequest"
-            }
-          }
-        ],
-        "produces": [
-          "application/json"
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "schema": {
-              "$ref": "#/definitions/AddNewScriptsBatchResponse"
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "schema": {
-              "type": "string"
-            }
-          },
-          "409": {
-            "description": "Conflict",
-            "schema": {
-              "type": "string"
-            }
-          },
-          "500": {
-            "description": "Internal Server Error",
-            "schema": {
-              "type": "string"
-            }
-          }
-        },
-        "summary": "Add Scripts (Batch)",
-        "tags": [
-          "scripts"
         ]
       }
     },

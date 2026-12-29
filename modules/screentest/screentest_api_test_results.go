@@ -14,6 +14,7 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/httpresponse"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/queryparam"
 )
 
 // apiTestResultsSortColumns lists the sort keys this endpoint accepts.
@@ -88,12 +89,12 @@ func (m *Module) TestResults(ctx context.Context, query url.Values) (TestResults
 		return TestResultsPage{}, badRequest(err)
 	}
 
-	page, err := parsePositiveIntParam(query, "page", 1, results.MaxPage)
+	page, err := queryparam.PositiveInt(query, "page", 1, results.MaxPage)
 	if err != nil {
 		return TestResultsPage{}, badRequest(err)
 	}
 
-	pageSize, err := parsePositiveIntParam(query, "page_size", apiScreenTestDefaultPageSize, results.MaxPageSize)
+	pageSize, err := queryparam.PositiveInt(query, "page_size", apiScreenTestDefaultPageSize, results.MaxPageSize)
 	if err != nil {
 		return TestResultsPage{}, badRequest(err)
 	}
@@ -124,7 +125,7 @@ func (m *Module) TestResults(ctx context.Context, query url.Values) (TestResults
 		return TestResultsPage{}, badRequest(err)
 	}
 
-	hostStatuses, err := parseCSVParam(query, "host_status")
+	hostStatuses, err := queryparam.CSV(query, "host_status")
 	if err != nil {
 		return TestResultsPage{}, badRequest(err)
 	}
@@ -132,7 +133,7 @@ func (m *Module) TestResults(ctx context.Context, query url.Values) (TestResults
 		return TestResultsPage{}, badRequest(err)
 	}
 
-	tags, err := parseCSVParam(query, "tags")
+	tags, err := queryparam.CSV(query, "tags")
 	if err != nil {
 		return TestResultsPage{}, badRequest(err)
 	}

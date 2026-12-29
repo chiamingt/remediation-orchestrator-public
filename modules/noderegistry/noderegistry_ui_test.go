@@ -80,6 +80,13 @@ func TestModule_RegisterRoutes(t *testing.T) {
 			wantBodyContains: `"clusters"`,
 		},
 		{
+			name:             "list nodes",
+			method:           http.MethodGet,
+			path:             "/api/v1/noderegistry/nodes",
+			wantStatus:       http.StatusOK,
+			wantBodyContains: `"data":[]`,
+		},
+		{
 			name:       "sync history route",
 			method:     http.MethodPost,
 			path:       "/api/v0/noderegistry/sync/history",

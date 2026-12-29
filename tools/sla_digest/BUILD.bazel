@@ -11,6 +11,10 @@ py_test(
         "sla_digest_test.py",
     ],
     data = ["//:.github/sla.toml"],
+    # The runfile path names this repository, which is not _main when another module depends on it.
+    env = {"SLA_CONFIG": "$(rlocationpath //:.github/sla.toml)"},
     main = "sla_digest_test.py",
+    # sla_digest.py uses tomllib, so pin 3.11 when another module's default is older.
+    python_version = "3.11",
     deps = ["@rules_python//python/runfiles"],
 )

@@ -7,7 +7,6 @@ package touchless
 
 import (
 	"fmt"
-	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -39,8 +38,6 @@ type fakeScreentest struct {
 	// errOnWrite fails the numbered activity call (1-based) instead of err
 	// failing every call
 	errOnWrite int
-	// perRecordWrites counts calls to the pre-batching activity, which also append to calls
-	perRecordWrites int
 
 	// launchable is the can-launch gate's verdict; nil echoes the request
 	launchable []string
@@ -50,7 +47,6 @@ type fakeScreentest struct {
 	locationsErr  error
 	locationReads [][]string
 	launchErr     error
-	started       []startCall
 	// batchCalls logs each batch launch call; batchResults, when set, is
 	// every call's answer as given
 	batchCalls   []pipeline.LaunchScreenTestsCall
@@ -256,18 +252,6 @@ type notifyCall struct {
 	Domain   string
 }
 
-type startCall struct {
-	Script                 string
-	Workflow               string
-	Resolved               any
-	Hostnames              []string
-	Tags                   []string
-	MaxParallel            int
-	LaunchArgs             map[string]any
-	PhaseName              string
-	WorkflowIDPipelineName string
-}
-
 func (f *fakeScreentest) ApplyTransitionRecords(_ workflow.Context, args pipeline.ApplyTransitionRecordsArgs) (*pipeline.ApplyTransitionRecordsResult, error) {
 	f.writes++
 	f.calls = append(f.calls, args.Records...)
@@ -285,18 +269,6 @@ func (f *fakeScreentest) ApplyTransitionRecords(_ workflow.Context, args pipelin
 		}
 	}
 	return &pipeline.ApplyTransitionRecordsResult{Records: results}, nil
-}
-
-func (f *fakeScreentest) BatchApplyNodeTransition(_ workflow.Context, args pipeline.BatchApplyNodeTransitionArgs) (*pipeline.BatchApplyNodeTransitionResult, error) {
-	f.perRecordWrites++
-	f.calls = append(f.calls, args)
-	if f.nilResults {
-		return nil, nil
-	}
-	if f.err != nil {
-		return nil, f.err
-	}
-	return &f.result, nil
 }
 
 func (f *fakeScreentest) SendPipelineNotifications(_ workflow.Context, channel string, scope pipeline.PipelineScope, pipelineRunID int64, notifications []pipeline.PipelineNotification) error {
@@ -358,42 +330,8 @@ func (f *fakeScreentest) ResolveScreenTest(_ workflow.Context, scriptName, workf
 	), nil
 }
 
-func (f *fakeScreentest) LaunchScreenTest(_ workflow.Context, args ScreenTestLaunchArgs) (bool, string, []string, error) {
-	if f.launchErr != nil {
-		return false, "", nil, f.launchErr
-	}
-	launchable := args.Hostnames
-	if f.launchable != nil {
-		launchable = f.launchable
-	}
-	if len(launchable) < args.MinLaunchable {
-		return false, "", launchable, nil
-	}
-	var launchArgs map[string]any
-	if args.LaunchArgsFor != nil {
-		var err error
-		launchArgs, err = args.LaunchArgsFor(launchable)
-		if err != nil {
-			return false, "", nil, err
-		}
-	}
-	resolved := args.Test.Handle().(fakeResolved)
-	f.started = append(f.started, startCall{
-		Script:                 resolved.scriptName,
-		Workflow:               resolved.workflowName,
-		Resolved:               args.Test.Handle(),
-		Hostnames:              append([]string(nil), launchable...),
-		Tags:                   append([]string(nil), args.Tags...),
-		MaxParallel:            args.MaxParallelTests,
-		LaunchArgs:             maps.Clone(launchArgs),
-		PhaseName:              args.PhaseName,
-		WorkflowIDPipelineName: args.WorkflowIDPipelineName,
-	})
-	return true, fmt.Sprintf("screentest-%d", len(f.started)), launchable, nil
-}
-
 // LaunchScreenTests records the call and answers it from batchResults when
-// set, otherwise from the launchable and launchErr knobs, like LaunchScreenTest
+// set, otherwise from the launchable and launchErr knobs
 func (f *fakeScreentest) LaunchScreenTests(_ workflow.Context, call pipeline.LaunchScreenTestsCall) []pipeline.LaunchScreenTestResult {
 	f.batchCalls = append(f.batchCalls, call)
 	if f.batchResults != nil {
@@ -527,11 +465,9 @@ type fakeCluster struct {
 	printErr error
 	// refuseLaunches makes every dispatch come back as a gate refusal;
 	// blockedHosts marks the subset the gate rejects (a partial acceptance
-	// when the rest clear the floor); outcomelessLaunches models a broken
-	// wrapper answering (nil, nil)
-	refuseLaunches      bool
-	blockedHosts        map[string]bool
-	outcomelessLaunches bool
+	// when the rest clear the floor)
+	refuseLaunches bool
+	blockedHosts   map[string]bool
 	// launchFloors logs each dispatch's relayed floor
 	launchFloors []int
 	// launchTags logs each dispatch's relayed RunTags, apart from calls:
@@ -540,9 +476,6 @@ type fakeCluster struct {
 	// launchRequests expose the executor's relay without building contracts in
 	// the world fake; contract construction belongs to the real launcher.
 	launchRequests []LaunchRequest
-	// launchTimes logs each dispatch's workflow clock, for pacing assertions;
-	// only recorded under a real workflow context
-	launchTimes []time.Time
 	// launchCalls logs each batch launch call; unknownHosts answers a launch
 	// naming one of them as a start that may have happened; shortLaunchAnswer
 	// drops a call's last answer, so the answer no longer pairs with its requests
@@ -1042,16 +975,13 @@ func (f *fakeCluster) ResolveTest(_ workflow.Context, phase pipeline.PhaseType, 
 	return nil
 }
 
-func (f *fakeCluster) Launch(ctx workflow.Context, scope pipeline.ResolvedScope, req LaunchRequest) (*LaunchOutcome, error) {
+func (f *fakeCluster) launch(req LaunchRequest) (*LaunchOutcome, error) {
 	if err := validateLaunchRequest(req); err != nil {
 		return nil, err
 	}
 	f.launchRequests = append(f.launchRequests, req)
 	if f.launchErr != nil && f.launchShouldFail(req.Nodes) {
 		return nil, f.launchErr
-	}
-	if ctx != nil {
-		f.launchTimes = append(f.launchTimes, workflow.Now(ctx))
 	}
 	hostnames := make([]string, 0, len(req.Nodes))
 	for _, node := range req.Nodes {
@@ -1060,9 +990,6 @@ func (f *fakeCluster) Launch(ctx workflow.Context, scope pipeline.ResolvedScope,
 	f.log("launch:" + strings.Join(hostnames, ",") + ":" + suite{ScriptName: req.TestScriptName, WorkflowName: req.TestWorkflowName}.name(req.Phase))
 	f.launchFloors = append(f.launchFloors, req.MinLaunchable)
 	f.launchTags = append(f.launchTags, append([]string(nil), req.RunTags...))
-	if f.outcomelessLaunches {
-		return nil, nil
-	}
 	if f.refuseLaunches {
 		return &LaunchOutcome{IsRefused: true, Blocked: hostnames, Reason: "gate refused"}, nil
 	}
@@ -1086,20 +1013,18 @@ func (f *fakeCluster) Launch(ctx workflow.Context, scope pipeline.ResolvedScope,
 type launchCall struct {
 	requests       []LaunchRequest
 	staggerSeconds int
-	startedEarlier bool
 }
 
-// LaunchAll answers each request through Launch's knobs, without its clock:
-// a batch call paces inside the activity, not on the workflow clock
-func (f *fakeCluster) LaunchAll(_ workflow.Context, scope pipeline.ResolvedScope, reqs []LaunchRequest, staggerSeconds int, startedEarlier bool) []LaunchAnswer {
-	f.launchCalls = append(f.launchCalls, launchCall{requests: reqs, staggerSeconds: staggerSeconds, startedEarlier: startedEarlier})
+// LaunchAll answers each request through launch's knobs
+func (f *fakeCluster) LaunchAll(_ workflow.Context, _ pipeline.ResolvedScope, reqs []LaunchRequest, staggerSeconds int) []LaunchAnswer {
+	f.launchCalls = append(f.launchCalls, launchCall{requests: reqs, staggerSeconds: staggerSeconds})
 	answers := make([]LaunchAnswer, len(reqs))
 	for i, req := range reqs {
 		if slices.ContainsFunc(req.Nodes, func(node NodeRef) bool { return f.unknownHosts[node.Hostname] }) {
 			answers[i].Outcome = LaunchOutcome{Unknown: true, Launched: hostnamesOf(req.Nodes), Reason: "start timed out"}
 			continue
 		}
-		outcome, err := f.Launch(nil, scope, req)
+		outcome, err := f.launch(req)
 		answers[i].Err = err
 		if outcome != nil {
 			answers[i].Outcome = *outcome

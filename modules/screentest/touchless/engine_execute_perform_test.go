@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
@@ -594,73 +593,6 @@ func TestExecuteTestRoundsAttributesRejectedSubset(t *testing.T) {
 		if len(condition.Hostnames) != 1 || condition.Hostnames[0] != "n2" {
 			t.Errorf("condition hostnames = %v, want only the rejected n2 blamed", condition.Hostnames)
 		}
-	}
-}
-
-// the batch boundary isolates failures, never launch spacing: the second
-// group's first launch paces against the first group's dispatch, and the
-// receipts pass between the two batches must not restart the spacing. A tick
-// recorded before batch launch replays this workflow-clock pacing
-
-func TestExecuteTestRoundsPacesLaunchesAcrossGroups(t *testing.T) {
-	cluster := newFakeCluster()
-	root := engineRootDict()
-	root["phases"].([]any)[0].(map[string]any)["stagger_seconds"] = 45
-	module := New(cluster.deps())
-	spec, err := module.resolveSpec(root)
-	if err != nil {
-		t.Fatalf("resolveSpec: %v", err)
-	}
-	phase, err := spec.phaseByName("SNST")
-	if err != nil {
-		t.Fatalf("phaseByName: %v", err)
-	}
-	discovered := &DiscoverResult{Phase: "SNST"}
-	selected := &SelectResult{Phase: "SNST"}
-	for group, hostnames := range map[string][]string{"dom-a": {"n1", "n2"}, "dom-b": {"n3", "n4"}} {
-		for _, hostname := range hostnames {
-			discovered.Nodes = append(discovered.Nodes, NodeClassification{
-				NodeRef:       NodeRef{Hostname: hostname, DatacenterNodeID: "d-" + hostname, Domain: group},
-				Group:         group,
-				Launchability: Launchable,
-			})
-		}
-	}
-	for _, group := range []string{"dom-a", "dom-b"} {
-		members := []string{"n1", "n2"}
-		if group == "dom-b" {
-			members = []string{"n3", "n4"}
-		}
-		selected.Ready = append(selected.Ready, GroupReadiness{Group: group, Ready: true, EffectiveQuorum: 2, Members: members})
-	}
-
-	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-	testWf := func(ctx workflow.Context) error {
-		tick, tickErr := module.beginTick(ctx, spec, liveScope(t), false)
-		if tickErr != nil {
-			return tickErr
-		}
-		start := workflow.Now(ctx)
-		outcome, _, roundsErr := module.executeTestRounds(ctx, tick, phase, discovered, selected)
-		if roundsErr != nil {
-			return roundsErr
-		}
-		if len(outcome.Launched) != 4 || len(cluster.launchTimes) != 2 {
-			return fmt.Errorf("launched = %v times = %v, want both groups dispatched once each", outcome.Launched, cluster.launchTimes)
-		}
-		if got := cluster.launchTimes[0].Sub(start); got != 0 {
-			return fmt.Errorf("first group's launch waited %v, want the tick's first launch unpaced", got)
-		}
-		if got := cluster.launchTimes[1].Sub(cluster.launchTimes[0]); got != 45*time.Second {
-			return fmt.Errorf("second group's launch paced %v after the first, want exactly the 45s stagger", got)
-		}
-		return nil
-	}
-	env.OnGetVersion(touchlessBatchLaunchChangeID, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
-	env.RegisterWorkflow(testWf)
-	env.ExecuteWorkflow(testWf)
-	if err := env.GetWorkflowError(); err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -1279,22 +1211,6 @@ func lockstepRun(t *testing.T, cluster *fakeCluster, batches ...[]PlannedAction)
 	return run
 }
 
-// performLockstepBeforeChange runs the perform stage the way a tick recorded
-// before the phase-wide writes replays it
-func performLockstepBeforeChange(t *testing.T, cluster *fakeCluster, batches ...[]PlannedAction) *tickRun {
-	t.Helper()
-	run := lockstepRun(t, cluster, batches...)
-	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-	env.OnGetVersion(phaseWideRecordsChangeID, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
-	// batch launch came after the phase-wide writes, so no such tick has it
-	env.OnGetVersion(touchlessBatchLaunchChangeID, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
-	env.ExecuteWorkflow(func(ctx workflow.Context) error { return run.performBatches(ctx) })
-	if err := env.GetWorkflowError(); err != nil {
-		t.Fatalf("performBatches: %v", err)
-	}
-	return run
-}
-
 func moveBatch(host, role string) []PlannedAction {
 	node := []NodeRef{{DatacenterNodeID: "d-" + host, Hostname: host}}
 	return []PlannedAction{
@@ -1313,7 +1229,6 @@ func TestPerformBatchesSendsAllMovesInOneMoveGroupsCall(t *testing.T) {
 		want []string
 	}{
 		{"phase-wide records", performLockstep, []string{"record:2", "move:n1>breakfix", "move:n2>breakfix", "record:1", "record:1"}},
-		{"before the change", performLockstepBeforeChange, []string{"record:1", "record:1", "move:n1>breakfix", "move:n2>breakfix", "record:1", "record:1"}},
 	} {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
@@ -1662,7 +1577,7 @@ func dispatchLaunch(workflowName, label string, stagger int, hosts ...string) Pl
 }
 
 // every dispatch batch's launches ride one call, in batch then suite order,
-// after the records and before the moves, which is where each ran serially
+// after the records and before the moves
 func TestPerformBatchesSendsOneLaunchCallPerPhase(t *testing.T) {
 	t.Parallel()
 	cluster := newFakeCluster()
@@ -1683,8 +1598,8 @@ func TestPerformBatchesSendsOneLaunchCallPerPhase(t *testing.T) {
 	if want := []string{"b2/smoke", "b2/full", "b3/smoke"}; !slices.Equal(got, want) {
 		t.Errorf("requests = %v, want %v", got, want)
 	}
-	if call.staggerSeconds != 30 || call.startedEarlier {
-		t.Errorf("stagger = %d started earlier = %v, want the phase's 30s and no earlier start", call.staggerSeconds, call.startedEarlier)
+	if call.staggerSeconds != 30 {
+		t.Errorf("stagger = %d, want the phase's 30s", call.staggerSeconds)
 	}
 	want := []string{"record:1", "launch:n1:st/smoke", "launch:n1:st/full", "launch:n2:st/smoke", "move:n9>breakfix"}
 	at := slices.Index(cluster.calls, want[0])
@@ -1693,8 +1608,8 @@ func TestPerformBatchesSendsOneLaunchCallPerPhase(t *testing.T) {
 	}
 }
 
-// each result kind books like its serial counterpart, except that a start
-// that may have happened fails its batch and records the uncertainty
+// each result kind books to its own batch, and a start that may have
+// happened fails its batch and records the uncertainty
 func TestPerformBatchesBooksEachLaunchResult(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -1834,22 +1749,5 @@ func TestExecuteTestRoundsUnknownLaunchCountsAsLaunchedThisTick(t *testing.T) {
 	}
 	if unknown != 1 {
 		t.Errorf("touchless_launches_unknown = %d, want one per unknown launch", unknown)
-	}
-}
-
-// a tick recorded before batch launch replays its launches one at a time
-func TestPerformBatchesBeforeBatchLaunchLaunchesSerially(t *testing.T) {
-	t.Parallel()
-	cluster := newFakeCluster()
-	run := lockstepRun(t, cluster, []PlannedAction{dispatchLaunch("smoke", "b1", 1, "n1"), dispatchLaunch("full", "b1", 1, "n2")})
-	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-	env.OnGetVersion(touchlessBatchLaunchChangeID, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
-	env.ExecuteWorkflow(func(ctx workflow.Context) error { return run.performBatches(ctx) })
-	if err := env.GetWorkflowError(); err != nil {
-		t.Fatalf("performBatches: %v", err)
-	}
-
-	if len(cluster.launchCalls) != 0 || len(cluster.launchRequests) != 2 || len(cluster.launchTimes) != 2 {
-		t.Errorf("batch calls = %d serial launches = %d, want both launched one at a time", len(cluster.launchCalls), len(cluster.launchRequests))
 	}
 }

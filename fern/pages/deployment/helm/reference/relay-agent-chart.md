@@ -14,7 +14,15 @@ client releases can be installed separately in the server namespace.
 
 ## Image and prerequisites
 
-NRO publishes no prebuilt Agent image. Build one from the application source root:
+The [private publication workflow](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/RELEASE.md#private-image-and-chart-publication)
+publishes the multi-platform Agent image and an image-pinned chart to a configured
+private registry. It provides no public image endpoint. The flat registry chart
+package is named `maestro-relay-agent`. Standalone installations retain the source
+chart's default resource names and selectors. Parent charts can preserve the
+original dependency name with an alias. Set the published image repository
+and preserve the packaged digest and empty tag. Access requires registry credentials.
+
+To build from the application source root:
 
 ```sh
 # Build the Linux amd64/arm64 image index without loading or publishing it.
@@ -72,6 +80,10 @@ A chart-created client CA ConfigMap stores `ca.crt` and mounts it as
 The Pod uses UID/GID 65532, a read-only root filesystem and no
 ServiceAccount token. REST/gRPC use ports 8443/9443 by default; metrics use plain
 HTTP on port 9090.
+
+Use `nodeSelector` to select nodes by label and `tolerations` to allow the
+relay Pod to schedule on nodes with matching taints. Both settings default to
+empty.
 
 The probes use `/status/livez` and `/status/readyz` on the metrics HTTP port.
 Readiness requires local startup and becomes false before shutdown. Remote NICo,

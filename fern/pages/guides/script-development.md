@@ -185,20 +185,54 @@ Rules:
 - Circular dependencies are rejected.
 - Inside a running workflow, all dependencies are pre-resolved at start — no dynamic fetches are allowed.
 
-When uploading scripts that depend on each other, use the batch endpoint so the
-server can resolve and validate the dependency graph in one operation:
+### Deploy scripts together
 
-```bash
-curl -X POST "$MAESTRO_URL/api/v1/script/batch" \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"scripts":[{"name":"my-check.star","content":"<starlark source>"}]}'
+Use [`maestroctl scripts deploy`](./deploying-scripts.md) to validate and activate a
+tenant's scripts together. Include the scripts they load. Once the tenant
+activates its first bundle, single-script uploads and deletions are disabled.
+
+By default, uploads keep omitted scripts, including scripts that predate the
+first bundle. If the tenant sets `uploads_remove_omitted_scripts = true`,
+uploads remove omitted scripts and require `script:delete`.
+
+For HTTP clients, send the tenant's scripts and manifest with
+`Content-Type: application/json` on both requests.
+
+1. Send the payload to `POST /api/v1/tenant/{tenantID}/bundle/plan`. Check
+   that `valid` is true and review the planned changes, especially removals.
+2. Send the same payload to `PUT /api/v1/tenant/{tenantID}/bundle`. Copy the
+   plan response's `ETag` into the `If-Match` header, including its quotes.
+   If the server returns 412, plan again and review the changes before retrying.
+
+A bundle for two related scripts looks like this.
+
+```json
+{
+  "schema_version": 1,
+  "manifest": {"schema_version": 1, "scripts": {"root": "scripts"}},
+  "files": [
+    {"path": "scripts/library.star", "content": "value = 1\n"},
+    {"path": "scripts/main.star", "content": "load(\"library.star\", \"value\")\nresult = value\n"}
+  ]
+}
 ```
 
-The server parses `load()` dependencies, validates every script, topologically
-sorts in-batch dependencies, and persists them in order. If any script fails
-validation the whole batch is rejected; dependencies not in the batch must
-already exist in storage. Pushing scripts from CI uses this same endpoint.
+### Remove a script from a bundle
+
+Remove the file from source control so the next deployment won't restore it.
+Update the scripts that load it. If the upload plan keeps the file, use a
+bundle edit. The editor removes every script you omit, so start from the
+tenant's current bundle.
+
+1. With `script:read`, send `GET /api/v1/tenant/{tenantID}/edit/bundle`.
+   Save the response's `ETag`.
+2. Omit the file from `files` and apply the same changes to its callers. Keep
+   the manifest and all unrelated files, including shared scripts. You can't
+   remove the last script or a script with a traffic policy.
+3. Send the complete edited bundle to `PUT /api/v1/tenant/{tenantID}/edit/bundle`
+   with `Content-Type: application/json` and the quoted `ETag` in `If-Match`.
+   Removing a script requires both `script:write` and `script:admin`.
+   On HTTP 412, fetch the current bundle and reapply your edits.
 
 ## Build node inventory
 
@@ -271,7 +305,7 @@ scriptnoderegistrypopulator.set_noderegistry_populator(
 - Put only business logic in scripts. Let modules handle retries, auth, timeouts, and error recovery.
 - One script, one purpose. Avoid general-purpose scripts that try to handle many unrelated cases.
 - Only reference modules your script actually calls — module config blocks with missing env vars prevent Remediation Orchestrator from starting.
-- Scripts live in Remediation Orchestrator's database after upload. Deleting the source file does not remove the script. Use `DELETE /api/v1/script/{name}` to remove it.
+- Use `DELETE /api/v1/script/{name}` only before the tenant activates its first bundle. After activation, this request returns HTTP 409. [Remove the script from the bundle](#remove-a-script-from-a-bundle) instead.
 - Circuit breakers limit how many times a workflow can run in a given window. They are configured through the Remediation Orchestrator UI on the Workflows page, not in script code.
 
 ## Repairing a broken workflow
@@ -283,7 +317,7 @@ This section covers breaks caused by the workflow script itself. If the root cau
 - **Diagnose**: find the failing run in the Remediation Orchestrator UI (Automation > Workflow Runs, or the node's monitor page) to see its status, history events, and logs, then open the Temporal UI (proxied at `/temporal/`) to walk the activity timeline - inputs, outputs, retries, and the error - and pinpoint where it broke.
 - **Owner**: resolve the owning team from the script's path in `CODEOWNERS`, or from the "created by" uploader on the script in the Remediation Orchestrator UI. That team owns the fix.
 - **Stop the bleeding**: disable the workflow or trip its circuit breaker from the Workflows page in the Remediation Orchestrator UI so no new runs start on the broken version, and cancel any running instance that is actively causing harm.
-- **Roll back if a proper fix will take time**: to restore service now instead of fixing forward, revert to the last-known-good version - re-upload the previous script through the same batch flow (this adds a new version, it does not delete the bad one) or shift traffic back with blue/green. Like a fix, this only affects new runs, so in-flight runs still need the restart below.
+- **Roll back if a proper fix will take time.** Review the plan and redeploy the last known good bundle to restore changed scripts, or shift traffic back with blue/green. Check whether the plan removes any scripts the faulty release added. By default, uploads keep them and can return `already_active`. If the plan keeps an unwanted script, [edit the current bundle](#remove-a-script-from-a-bundle) to remove it and restore its callers together. Verify the active scripts before re-enabling the workflow. Rollback affects only new runs.
 - **Fix tracking**: track the break and its fix so the repair is traceable from report to deploy - typically a Jira issue linked to the `fix(...)` merge request.
 - **Deploy the fix**: review the change in your script repository, then deploy the updated tenant bundle through your delivery pipeline. See [Deploying Scripts from CI](./deploying-scripts.md) for an example pipeline.
 - **Repair in-flight workflows**: a running workflow keeps the script version it started with, so a deployed fix does not reach it automatically. To move an existing run onto the fix, restart it - this spawns a fresh instance on the latest script. A restart replays the script from the top against the current node, ticket, and reservation state and does not reconcile whatever changed while the original run was live, so first check it will actually make progress rather than re-enter a stale wait or bail out. If a clean restart is not safe, either repair that external state (tickets, tags, reservations) by hand first, or let the stuck run drain and rely on new runs already using the fixed script.

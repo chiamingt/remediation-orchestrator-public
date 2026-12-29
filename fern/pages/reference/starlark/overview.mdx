@@ -34,6 +34,7 @@ Modules that scripts call by name, such as `slurm.drain_node(...)`. Some modules
 - [insights](./modules/insights.mdx)
 - [jira](./modules/jira.mdx)
 - [kubernetes](./modules/kubernetes.mdx)
+- [launchlayer](./modules/launchlayer.mdx)
 - [llm](./modules/llm.mdx)
 - [logging](./modules/logging.mdx)
 - [messaging](./modules/messaging.mdx)
@@ -117,6 +118,9 @@ Types returned by Remediation Orchestrator globals and modules.
 - [kubernetes.SessionPodDetail](./types/kubernetes.sessionpoddetail.mdx): Details about a Remediation Orchestrator session pod
 - [kubernetes.SessionPodList](./types/kubernetes.sessionpodlist.mdx): List of session pods returned by list_session_pods
 - [kubernetes.Taint](./types/kubernetes.taint.mdx): A taint on a Kubernetes node
+- [launchlayer.Instance](./types/launchlayer.instance.mdx): A LaunchLayer compute instance.
+- [launchlayer.InstanceHealth](./types/launchlayer.instancehealth.mdx): A provider observation of instance health.
+- [launchlayer.Operation](./types/launchlayer.operation.mdx): An asynchronous LaunchLayer lifecycle operation.
 - [messaging.Author](./types/messaging.author.mdx): A comment author — display name and email address. Carried as the "author" header on comment revisions.
 - [messaging.ElementConstants](./types/messaging.elementconstants.mdx): Element type constants.
 - [messaging.FormatConstants](./types/messaging.formatconstants.mdx): MIME content-type constants.

@@ -74,18 +74,18 @@ register_workflow(my_workflow)
 
 ### How dependencies are resolved
 
-- **Outside workflows** (HTTP upload, validation): dependencies are fetched from the store on-demand.
+- **Bundle validation** resolves dependencies within the complete set of scripts for the tenant.
 - **Inside workflows** (Temporal execution): all `load()` dependencies are pre-resolved at workflow start via the `resolve_dependency_scripts` activity. Dynamic fetches are not allowed inside workflows.
 
-### Batch upload
+### Deploy scripts together
 
-When uploading multiple scripts that depend on each other, use the batch API (`POST /api/v1/script/batch`). The server parses `load()` statements, topo-sorts the scripts, validates them all, and persists in dependency order. If any script fails validation, the entire batch is rejected.
-
-Scripts with identical content to the current version are skipped (idempotent).
+Use [tenant bundles](docs/docs/guides/script-development.md#deploy-scripts-together)
+to deploy scripts and their `load()` dependencies together. The server validates
+the resulting bundle before activating it.
 
 ### Blue-green deployment
 
-Blue-green routing applies only to the root script. Scripts imported via `load()` always resolve to their latest version. See [blue-green.md](sdk/scriptworkflow/blue-green.md) for details.
+Blue-green routing applies only to the root script. Each bundle release pins imported scripts to the revisions used during validation. See [blue-green.md](sdk/scriptworkflow/blue-green.md) for details.
 
 ## Running the example script locally
 
@@ -250,16 +250,20 @@ Output of this API is string dictionary, with these fields
 
 ### Deploying to Remediation Orchestrator
 
-To deploy to Remediation Orchestrator, you will need to set up authorization by contacting the team.  They will authorize you to retrieve a token to push the script to prod.
+Use [tenant bundles](docs/docs/guides/script-development.md#deploy-scripts-together)
+to deploy scripts. After the first bundle activation, the tenant no longer
+accepts single-script uploads or deletions. To remove a script,
+[edit the current bundle](docs/docs/guides/script-development.md#remove-a-script-from-a-bundle).
 
-Then you can deploy with:
-```
-TOKEN=(token from the Remediation Orchestrator auth page)
-PATH_TO_SCRIPT=(your path, ex: scripts)
-SCRIPT_NAME=(your script name here, ex: break_fix_entry.star)
-CLUSTER_URL=(your deployment here, ex: maestro.example.com)
+Before the first bundle activation, you can use the legacy single-script
+endpoint. This example uploads `greet.star` from the current directory.
+It assumes your deployment accepts NVProxy tokens and that you set
+`MAESTRO_URL` to its base URL and `TOKEN` to a token with `script:write`.
 
-curl -k -X POST  https://$CLUSTER_URL/api/v1/script/$SCRIPT_NAME  -H "X-Nvproxy-Auth-Token: $TOKEN" -H "Content-Type: application/json" --data-binary "@$PATH_TO_SCRIPT/$SCRIPT_NAME"
+```bash
+curl --fail -X POST "$MAESTRO_URL/api/v1/script/greet.star" \
+  -H "X-Nvproxy-Auth-Token: $TOKEN" \
+  --data-binary @greet.star
 ```
 
 <a id="an-overview-of-the-web-pages-available-when-running-maestro"></a>

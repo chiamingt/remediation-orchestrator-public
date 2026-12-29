@@ -47,6 +47,8 @@ def _nro_helm_package_impl(ctx):
     args.add("--helm", ctx.executable._helm)
     args.add("--yq", ctx.executable._yq)
     args.add("--chart-root", root)
+    if ctx.attr.chart_name:
+        args.add("--chart-name", ctx.attr.chart_name)
     args.add("--archive", archive)
     args.add("--metadata", metadata)
     if ctx.attr.version:
@@ -95,6 +97,7 @@ nro_helm_package section of docs/reference/bazel-rules.md is the contract.""",
             mandatory = True,
             doc = "The chart's files, all under chart_root and from one repository, such as @nro_helm//charts:remediation_orchestrator_package_srcs.",
         ),
+        "chart_name": attr.string(doc = "Optional packaged Chart.yaml name. Defaults to the source chart name."),
         "chart_root": attr.string(
             mandatory = True,
             doc = "Directory holding Chart.yaml, relative to the root of the repository that owns srcs, such as charts/remediation-orchestrator.",

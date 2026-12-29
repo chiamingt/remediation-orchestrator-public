@@ -49,6 +49,7 @@ Modules and named families inherit the Experimental project default unless they 
 | [`kubernetes`](#kubernetes) | Experimental |
 | [`kv`](#kv) | Experimental |
 | [`lakehouse`](#lakehouse) | Experimental |
+| [`launchlayer`](#launchlayer) | Experimental |
 | [`llm`](#llm) | Experimental |
 | [`llm<name> (named family)`](#llm-named-instances) | Experimental |
 | [`logging`](#logging) | Experimental |
@@ -621,6 +622,21 @@ Replicates PostgreSQL tables into Databricks for reporting. Source preparation c
 
 - For CDC, configure source DSNs, Databricks credentials, bucket settings and source-host allowlists using the [configuration fields](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/lakehouse/cdc/config.go). Set `cdc_enabled = true` and apply the updated tenant configuration.
 - POST `/lakehouse/cdc/prepare-source` and wait for the preparation workflow to succeed. Then POST `/lakehouse/cdc/start`.
+
+### launchlayer
+
+**Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
+
+Inspects compute instances and submits and tracks lifecycle operations. Check the terminal outcome and instance health before treating a node as recovered.
+
+#### Prerequisites
+
+- Access to the LaunchLayer Compute API and an authorized SSA client.
+- Operator-managed worker environment settings keyed by NRO tenant UUID.
+
+#### Setup
+
+- Enable `[modules.launchlayer]` and configure the worker environment. See the [LaunchLayer guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/launchlayer/README.md).
 
 ### llm
 

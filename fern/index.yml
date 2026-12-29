@@ -206,6 +206,9 @@ navigation:
               - page: "kubernetes"
                 slug: "kubernetes"
                 path: ./pages/reference/starlark/modules/kubernetes.mdx
+              - page: "launchlayer"
+                slug: "launchlayer"
+                path: ./pages/reference/starlark/modules/launchlayer.mdx
               - page: "llm"
                 slug: "llm"
                 path: ./pages/reference/starlark/modules/llm.mdx
@@ -444,6 +447,15 @@ navigation:
               - page: "kubernetes.Taint"
                 slug: "kubernetes.taint"
                 path: ./pages/reference/starlark/types/kubernetes.taint.mdx
+              - page: "launchlayer.Instance"
+                slug: "launchlayer.instance"
+                path: ./pages/reference/starlark/types/launchlayer.instance.mdx
+              - page: "launchlayer.InstanceHealth"
+                slug: "launchlayer.instancehealth"
+                path: ./pages/reference/starlark/types/launchlayer.instancehealth.mdx
+              - page: "launchlayer.Operation"
+                slug: "launchlayer.operation"
+                path: ./pages/reference/starlark/types/launchlayer.operation.mdx
               - page: "messaging.Author"
                 slug: "messaging.author"
                 path: ./pages/reference/starlark/types/messaging.author.mdx

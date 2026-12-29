@@ -529,7 +529,6 @@ type specSimScript struct {
 // specSimNodeRegistry is the registry read the engine consumes, so a scenario
 // can substitute a failing registry for the loaded module
 type specSimNodeRegistry interface {
-	ListNodesWithFilters(ctx workflow.Context, args noderegistry.ListNodesWithFiltersArgs) (*noderegistry.ListNodesWithFiltersResult, error)
 	ListNodeIDs(ctx workflow.Context, args noderegistry.ListNodeIDsArgs) ([]noderegistry.HostnameNodeID, error)
 }
 
@@ -777,31 +776,9 @@ type specSimLaunchGate struct {
 	sim *specSimCluster
 }
 
-// LaunchScreenTest stays for histories recorded before the engine's batch launch
-//
-//workflowcheck:ignore reads shared sim state in place of a real launch gate; tests never replay
-func (g specSimLaunchGate) LaunchScreenTest(ctx workflow.Context, args touchless.ScreenTestLaunchArgs) (bool, string, []string, error) {
-	// Deferred arguments must use the real gate so the accepted nodes still
-	// drive contract construction and validation.
-	var workflowName string
-	if validator, ok := args.Test.Handle().(*screentest.Validator); ok && args.LaunchArgsFor == nil {
-		workflowName = validator.WorkflowName()
-	}
-	fakeID, err := simRecorded(ctx, func() (string, error) {
-		return g.sim.gateLaunch(args.Hostnames, args.Tags, workflowName)
-	})
-	if err != nil {
-		return false, "", nil, err
-	}
-	if fakeID != "" {
-		return true, fakeID, args.Hostnames, nil
-	}
-	return g.TouchlessSeam.LaunchScreenTest(ctx, args)
-}
-
-// LaunchScreenTests gates each request as the serial launch does and sends the
-// requests it neither refuses nor fakes to the real module in one call,
-// answering every request in request order
+// LaunchScreenTests gates each request and sends the requests it neither
+// refuses nor fakes to the real module in one call, answering every request
+// in request order
 //
 //workflowcheck:ignore reads shared sim state in place of a real launch gate; tests never replay
 func (g specSimLaunchGate) LaunchScreenTests(ctx workflow.Context, call pipeline.LaunchScreenTestsCall) []pipeline.LaunchScreenTestResult {

@@ -190,43 +190,6 @@ func TestExecuteTestRoundsLaunchesAroundAMemberWhoseRepairRanOut(t *testing.T) {
 	}
 }
 
-// a tick begun before the change judges the member as it always did: an
-// exhausted one routes and the peers launch around a member repairing in place
-func TestExecuteTestRoundsKeepsTheOldRuleBeforeTheRepairingHoldsChange(t *testing.T) {
-	t.Parallel()
-	for _, tt := range []struct {
-		name         string
-		runs         int
-		wantRouted   bool
-		wantLaunched []string
-	}{
-		{"exhausted member", 2, true, nil},
-		{"member with attempts left", 1, false, []string{"n2", "n3"}},
-	} {
-		for _, version := range []workflow.Version{workflow.DefaultVersion, 1} {
-			tt, version := tt, version
-			t.Run(fmt.Sprintf("%s at version %d", tt.name, version), func(t *testing.T) {
-				t.Parallel()
-				cluster := newFakeCluster()
-				round := runRetestRoundAtVersion(t, cluster, engineCreditDict(), &version, func(now time.Time) {
-					repairGroup(cluster, tt.runs, now.Add(-2*time.Minute), now.Add(-5*time.Minute))
-				})
-				old := version == workflow.DefaultVersion
-				if routed := round.outcome.RoutedOut["n1"] == "breakfix"; routed != (old && tt.wantRouted) {
-					t.Errorf("routed out = %v, want routed = %v", round.outcome.RoutedOut, old && tt.wantRouted)
-				}
-				want := tt.wantLaunched
-				if !old {
-					want = nil
-				}
-				if launched := cluster.launched(); !slices.Equal(launched, want) {
-					t.Errorf("launched = %v, want %v", launched, want)
-				}
-			})
-		}
-	}
-}
-
 func TestExecuteTestRoundsDefersPassGraduationWhileGroupOwesRuns(t *testing.T) {
 	// n1 failed with attempts left, n2 passed: the whole cohort relaunches —
 	// a multi-node test certifies the set — so n2's pass must not graduate

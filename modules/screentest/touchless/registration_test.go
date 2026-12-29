@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	"github.com/neilotoole/slogt"
-	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
@@ -21,31 +20,12 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
-// registrationScript ticks the smoke spec, and the same spec named other
-// than the live pipeline's catalog tag
-const registrationScript = scopeScript + `
-def run_misnamed():
-    touchless.run_pipeline(dict(SPEC, name = "e2e_touchless_spec_pipeline"))
-
-def tick_named_touchless():
-    touchless.begin_tick(touchless.resolve_spec(dict(SPEC, name = "touchless")))
-
-def run_named_touchless():
-    touchless.run_pipeline(dict(SPEC, name = "touchless"))
-`
-
 // runLiveEntry runs entry as the live pipeline's registered workflow
 func runLiveEntry(t *testing.T, cluster *fakeCluster, entry string) error {
 	t.Helper()
-	return runLiveEntryIn(t, (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment(), cluster, entry)
-}
-
-// runLiveEntryIn is runLiveEntry in an environment the caller prepared
-func runLiveEntryIn(t *testing.T, env *testsuite.TestWorkflowEnvironment, cluster *fakeCluster, entry string) error {
-	t.Helper()
 	rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(scriptrt.WithModule("touchless", New(cluster.deps()))))
 	live := pipeline.TouchlessPipelineScope()
-	return runScriptEntrypointIn(env, rt, registrationScript, entry, func(ctx workflow.Context) workflow.Context {
+	return runScriptEntrypoint(rt, scopeScript, entry, func(ctx workflow.Context) workflow.Context {
 		return runningWorkflowCtx(ctx, live.ScriptName, live.EntrypointName)
 	})
 }
@@ -118,111 +98,6 @@ func TestRegistrationFailureFailsTheTick(t *testing.T) {
 				t.Errorf("calls = %v, want nothing after the failed registration", cluster.calls)
 			}
 		})
-	}
-}
-
-// views still select the live pipeline's runs by its catalog tag, so a
-// spec named otherwise fails the tick before any effect
-func TestTickRefusesASpecNameThatDiffersFromTheCatalogsTag(t *testing.T) {
-	t.Parallel()
-	cluster := newFakeCluster().withRole("screening", "n1", "n2")
-	err := runLiveEntry(t, cluster, "run_misnamed")
-	if err == nil || !strings.Contains(err.Error(), `spec name "e2e_touchless_spec_pipeline" differs`) {
-		t.Fatalf("error = %v, want the name mismatch refused", err)
-	}
-	if len(cluster.calls) != 0 {
-		t.Errorf("calls = %v, want no capability reached", cluster.calls)
-	}
-}
-
-// a tick recorded before registration existed replays without it
-func TestRegistrationIsVersionGated(t *testing.T) {
-	t.Parallel()
-	for name, version := range map[string]workflow.Version{"recorded before": workflow.DefaultVersion, "recorded after": 1} {
-		name, version := name, version
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			cluster := newFakeCluster().withRole("screening", "n1", "n2")
-			module := New(cluster.deps())
-			spec, err := module.resolveSpec(engineRootDict())
-			if err != nil {
-				t.Fatal(err)
-			}
-			scope := liveScope(t)
-			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-			env.OnGetVersion(pipelineRegistrationChangeID, workflow.DefaultVersion, 1).Return(version)
-			wf := func(ctx workflow.Context) error {
-				_, tickErr := module.beginTick(ctx, spec, scope, false)
-				return tickErr
-			}
-			env.RegisterWorkflow(wf)
-			env.ExecuteWorkflow(wf)
-			if err = env.GetWorkflowError(); err != nil {
-				t.Fatal(err)
-			}
-			if registered := len(cluster.registered) == 1; registered != (version == 1) {
-				t.Errorf("registered = %+v at version %d", cluster.registered, version)
-			}
-		})
-	}
-}
-
-// a tick recorded before the name check replays as it ran: any name ticks
-// with the catalog tag and registers nothing. A tick recorded after refuses
-// a name other than the catalog tag before any effect, and registers a
-// matching one. Both primitives that open a tick agree
-func TestTickNameCheckIsVersionGated(t *testing.T) {
-	t.Parallel()
-	cases := map[string]struct {
-		version        workflow.Version
-		entries        []string
-		wantErr        string
-		wantRegistered bool
-	}{
-		"recorded before, named touchless": {
-			version: workflow.DefaultVersion,
-			entries: []string{"tick_named_touchless", "run_named_touchless"},
-		},
-		"recorded after, named touchless": {
-			version: 1,
-			entries: []string{"tick_named_touchless", "run_named_touchless"},
-			wantErr: `spec name "touchless" differs from "e2e_touchless_pipeline"`,
-		},
-		"recorded after, named as the catalog tag": {
-			version:        1,
-			entries:        []string{"tick_one", "run_live"},
-			wantRegistered: true,
-		},
-	}
-	for name, tc := range cases {
-		for _, entry := range tc.entries {
-			name, tc, entry := name, tc, entry
-			t.Run(name+"/"+entry, func(t *testing.T) {
-				t.Parallel()
-				cluster := newFakeCluster().withRole("screening", "n1", "n2")
-				env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-				env.OnGetVersion(pipelineRegistrationChangeID, workflow.DefaultVersion, 1).Return(tc.version)
-				err := runLiveEntryIn(t, env, cluster, entry)
-				if tc.wantErr != "" {
-					if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
-						t.Fatalf("error = %v, want %q", err, tc.wantErr)
-					}
-					if len(cluster.calls) != 0 {
-						t.Errorf("calls = %v, want no capability reached", cluster.calls)
-					}
-					return
-				}
-				if err != nil {
-					t.Fatal(err)
-				}
-				if !slices.Equal(cluster.runTags, []string{pipeline.E2ETouchlessPipelineTag}) {
-					t.Errorf("run minted tagged %v, want the catalog tag %q", cluster.runTags, pipeline.E2ETouchlessPipelineTag)
-				}
-				if registered := len(cluster.registered) == 1; registered != tc.wantRegistered {
-					t.Errorf("registered = %+v, want a registration %v", cluster.registered, tc.wantRegistered)
-				}
-			})
-		}
 	}
 }
 
@@ -439,13 +314,13 @@ func TestDecodeSpecPhasesAgreesWithTheParser(t *testing.T) {
 }
 
 // a tick recorded after registration takes any workflow a script runs as for
-// a pipeline: no catalog entry is needed to register it and mint its run
-func TestLiveTickRegistersAnUncatalogedWorkflow(t *testing.T) {
+// a pipeline: it registers it and mints its run
+func TestLiveTickRegistersAnyRunningWorkflow(t *testing.T) {
 	t.Parallel()
 	running := pipeline.PipelineScope{ScriptName: "engine_smoke.star", EntrypointName: "run_live"}
 	cluster := newFakeCluster().withRole("screening", "n1", "n2")
 	rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(scriptrt.WithModule("touchless", New(cluster.deps()))))
-	err := runScriptEntrypoint(rt, registrationScript, "run_live", func(ctx workflow.Context) workflow.Context {
+	err := runScriptEntrypoint(rt, scopeScript, "run_live", func(ctx workflow.Context) workflow.Context {
 		return runningWorkflowCtx(ctx, running.ScriptName, running.EntrypointName)
 	})
 	if err != nil {

@@ -1,0 +1,51 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "launchlayer",
+    srcs = [
+        "client.go",
+        "init.go",
+        "module.go",
+        "profiles.go",
+        "types.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/launchlayer",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//modules",
+        "//sdk/scriptrt",
+        "//sdk/ssaauth",
+        "//sdk/temporalutil",
+        "//sdk/worker",
+        "//sdk/workflowexec",
+        "@com_github_google_uuid//:uuid",
+        "@io_temporal_go_sdk//temporal",
+        "@io_temporal_go_sdk//workflow",
+        "@org_golang_x_oauth2//:oauth2",
+    ],
+)
+
+go_test(
+    name = "launchlayer_test",
+    srcs = [
+        "client_test.go",
+        "profiles_test.go",
+    ],
+    embed = [":launchlayer"],
+    deps = [
+        "//modules",
+        "//sdk/temporalutil",
+        "//sdk/tenantcontext",
+        "//sdk/worker/workertest",
+        "//sdk/workflowexec",
+        "@com_github_google_uuid//:uuid",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//temporal",
+        "@io_temporal_go_sdk//testsuite",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)

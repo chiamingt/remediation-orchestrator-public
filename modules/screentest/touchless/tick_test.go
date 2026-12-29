@@ -12,9 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"go.temporal.io/sdk/testsuite"
-	"go.temporal.io/sdk/workflow"
-
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
 )
 
@@ -237,94 +234,6 @@ func TestBeginTickFailsOnPreambleReadErrors(t *testing.T) {
 			}
 			if _, err := module.beginTick(nil, spec, liveScope(t), false); !errors.Is(err, errBoom) {
 				t.Errorf("beginTick = %v, want the %s read failure to fail the tick", err, knob.name)
-			}
-		})
-	}
-}
-
-// a rack-level phase must group by rack
-func TestValidatePhasesForScope(t *testing.T) {
-	rackSpec := func(unit groupingUnit) *pipelineSpec {
-		return &pipelineSpec{Phases: []phaseSpec{{Name: pipeline.PhaseFastInRack, GroupingUnit: unit}}}
-	}
-	cases := []struct {
-		name  string
-		spec  *pipelineSpec
-		scope pipeline.PipelineScope
-		want  string
-	}{
-		{"a rack phase grouped by domain", rackSpec(groupingUnitDomain), pipeline.TouchlessPipelineSpecScope(), "must declare grouping.unit rack"},
-		{"a rack phase grouped by rack", rackSpec(groupingUnitRack), pipeline.TouchlessPipelineSpecScope(), ""},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			err := validatePhasesForScope(tc.spec, resolvedScopeOf(t, tc.scope))
-			if tc.want == "" {
-				if err != nil {
-					t.Errorf("err = %v, want accepted", err)
-				}
-				return
-			}
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Errorf("err = %v, want it to say %q", err, tc.want)
-			}
-		})
-	}
-}
-
-func resolvedScopeOf(t *testing.T, scope pipeline.PipelineScope) pipeline.ResolvedScope {
-	t.Helper()
-	// a cataloged pipeline is named as its catalog entry's one tag
-	var name string
-	for _, entry := range pipeline.RegisteredPipelines() {
-		if entry.Scope == scope {
-			name = entry.RunSelectionTags[0]
-		}
-	}
-	resolved, err := pipeline.ResolveRunningScope(runningWorkflowCtx(detachedCtx{}, scope.ScriptName, scope.EntrypointName), name)
-	if err != nil {
-		t.Fatalf("resolve scope %v: %v", scope, err)
-	}
-	return resolved
-}
-
-// a tick recorded before registration replays the catalog check: a phase
-// the live scope's catalog entry does not list stops it before any run is
-// minted. A tick recorded after runs the phase its spec names
-func TestBeginTickChecksPhasesAgainstTheCatalogOnlyBeforeRegistration(t *testing.T) {
-	t.Parallel()
-	for name, version := range map[string]workflow.Version{"recorded before": workflow.DefaultVersion, "recorded after": 1} {
-		name, version := name, version
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			cluster := newFakeCluster()
-			module := New(cluster.deps())
-			raw := engineRootDict()
-			phase := raw["phases"].([]any)[0].(map[string]any)
-			phase["name"] = string(pipeline.PhaseFastInRack)
-			phase["grouping"] = map[string]any{"unit": "rack"}
-			phase["launch"] = map[string]any{"unit": "rack"}
-			spec, err := module.resolveSpec(raw)
-			if err != nil {
-				t.Fatal(err)
-			}
-			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-			env.OnGetVersion(pipelineRegistrationChangeID, workflow.DefaultVersion, 1).Return(version)
-			var beginErr error
-			wf := func(ctx workflow.Context) error {
-				_, beginErr = module.beginTick(ctx, spec, liveScope(t), false)
-				return nil
-			}
-			env.RegisterWorkflow(wf)
-			env.ExecuteWorkflow(wf)
-			if version == workflow.DefaultVersion {
-				if beginErr == nil || !strings.Contains(beginErr.Error(), "not registered") || len(cluster.runScopes) != 0 {
-					t.Errorf("err = %v runs = %v, want the phase refused before a run is minted", beginErr, cluster.runScopes)
-				}
-				return
-			}
-			if beginErr != nil || len(cluster.runScopes) != 1 {
-				t.Errorf("err = %v runs = %v, want the tick opened and its run minted", beginErr, cluster.runScopes)
 			}
 		})
 	}

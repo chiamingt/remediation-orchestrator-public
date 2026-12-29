@@ -218,7 +218,7 @@ func (a *Activities) applyRecords(ctx context.Context, args ApplyTransitionRecor
 		return nil, fmt.Errorf("batch apply node transition: %w", err)
 	}
 	// A blank scope can only come from a malformed screentest_pipeline_runs row --
-	// never a legitimate uncataloged pipeline -- so it must be rejected explicitly.
+	// never a legitimate pipeline -- so it must be rejected explicitly.
 	if err = scope.Validate(); err != nil {
 		return nil, temporal.NewNonRetryableApplicationError(
 			fmt.Sprintf("batch apply node transition: %v", err), "InvalidArgument", err)

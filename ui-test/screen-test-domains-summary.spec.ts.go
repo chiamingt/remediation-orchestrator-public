@@ -237,14 +237,18 @@ nodes_per_rack = 1
 		if err := registerUITestPipelines(ctx, env.Pool); err != nil {
 			env.T.Fatal(err)
 		}
-		for _, registered := range pipeline.RegisteredPipelines() {
+		registrations, err := pipeline.ListPipelineRegistrations(ctx, env.Pool)
+		if err != nil {
+			env.T.Fatal(err)
+		}
+		for _, registered := range registrations {
 			run := env.RunWorkflow("domain-summary-notifications.star", "seed_notifications", map[string]any{
 				"domain": domainsSummaryDomain, "hostname": domainsSummaryHostname,
 				"script_name": registered.Scope.ScriptName, "entrypoint_name": registered.Scope.EntrypointName,
-				"label": registered.RunSelectionTags[0],
+				"label": registered.Name,
 			})
 			if err := run.Get(ctx, nil); err != nil {
-				env.T.Fatalf("failed to seed %s notifications: %v", registered.ID, err)
+				env.T.Fatalf("failed to seed %s notifications: %v", registered.Name, err)
 			}
 		}
 
@@ -271,36 +275,51 @@ nodes_per_rack = 1
 	})
 }
 
-// uiTestPipelinePhases are the phases each cataloged pipeline's spec ticks
-// with, in spec order, each running the suite named by the test kind its runs
-// record, so the pages file the seeded runs under their phases
-var uiTestPipelinePhases = func() map[pipeline.PipelineScope][]pipeline.SpecPhase {
+// uiTestPipelines are the touchless pipelines the pages show, each named as
+// the tag its runs carry and with the phases its spec ticks with, in spec
+// order, each running the suite named by the test kind its runs record, so
+// the pages file the seeded runs under their phases
+var uiTestPipelines = func() []uiTestPipeline {
 	phase := func(name pipeline.PhaseType, level pipeline.ScopeLevel, testKind string) pipeline.SpecPhase {
 		return pipeline.SpecPhase{Name: name, ScopeLevel: level, TestKind: testKind}
 	}
 	domain := func(name pipeline.PhaseType, testKind string) pipeline.SpecPhase {
 		return phase(name, pipeline.ScopeLevelDomain, testKind)
 	}
-	return map[pipeline.PipelineScope][]pipeline.SpecPhase{
-		pipeline.TouchlessPipelineScope(): {
-			domain(pipeline.PhaseSNST, "screen_test_snst_phase"),
-			domain(pipeline.PhaseMNST, "screen_test_mnst_phase"),
-			domain(pipeline.PhaseMRST, "screen_test_multi_rack_screen_test"),
-			domain(pipeline.PhaseWLST, "screen_test_wlst_phase"),
+	return []uiTestPipeline{
+		{
+			name:  pipeline.E2ETouchlessPipelineTag,
+			scope: pipeline.TouchlessPipelineScope(),
+			phases: []pipeline.SpecPhase{
+				domain(pipeline.PhaseSNST, "screen_test_snst_phase"),
+				domain(pipeline.PhaseMNST, "screen_test_mnst_phase"),
+				domain(pipeline.PhaseMRST, "screen_test_multi_rack_screen_test"),
+				domain(pipeline.PhaseWLST, "screen_test_wlst_phase"),
+			},
 		},
-		pipeline.TouchlessPipelineSpecScope(): {
-			domain(pipeline.PhaseSNST, "screen_test_snst_phase"),
-			phase(pipeline.PhaseFastInRack, pipeline.ScopeLevelRack, "screen_test_fast_in_rack_phase"),
-			domain(pipeline.PhaseMNST, "screen_test_mnst_phase"),
-			domain(pipeline.PhaseMRST, "screen_test_multi_rack_screen_test"),
-			domain(pipeline.PhaseFastInDomain, "screen_test_fast_in_domain_phase"),
-			domain(pipeline.PhaseFastCrossDomain, "screen_test_fast_cross_domain_phase"),
-			domain(pipeline.PhaseWLST, "screen_test_wlst_phase"),
+		{
+			name:  pipeline.E2ETouchlessSpecPipelineTag,
+			scope: pipeline.TouchlessPipelineSpecScope(),
+			phases: []pipeline.SpecPhase{
+				domain(pipeline.PhaseSNST, "screen_test_snst_phase"),
+				phase(pipeline.PhaseFastInRack, pipeline.ScopeLevelRack, "screen_test_fast_in_rack_phase"),
+				domain(pipeline.PhaseMNST, "screen_test_mnst_phase"),
+				domain(pipeline.PhaseMRST, "screen_test_multi_rack_screen_test"),
+				domain(pipeline.PhaseFastInDomain, "screen_test_fast_in_domain_phase"),
+				domain(pipeline.PhaseFastCrossDomain, "screen_test_fast_cross_domain_phase"),
+				domain(pipeline.PhaseWLST, "screen_test_wlst_phase"),
+			},
 		},
 	}
 }()
 
-// registerUITestPipelines registers every cataloged pipeline for ctx's tenant
+type uiTestPipeline struct {
+	name   string
+	scope  pipeline.PipelineScope
+	phases []pipeline.SpecPhase
+}
+
+// registerUITestPipelines registers every uiTestPipelines entry for ctx's tenant
 // the way its tick does, so the pages read its phases from the registry and
 // the store accepts its pipeline-scoped writes. It returns an error rather
 // than failing the test so an HTTP handler can call it
@@ -309,11 +328,8 @@ func registerUITestPipelines(ctx context.Context, pool *pgxpool.Pool) error {
 	if tenantUUID == nil {
 		return fmt.Errorf("register ui-test pipelines: no tenant in context")
 	}
-	for _, registered := range pipeline.RegisteredPipelines() {
-		scope := registered.Scope
-		if len(registered.RunSelectionTags) != 1 {
-			return fmt.Errorf("register %s: catalog entry has %d run-selection tags, want 1", registered.ID, len(registered.RunSelectionTags))
-		}
+	for _, registered := range uiTestPipelines {
+		scope, name := registered.scope, registered.name
 		// the registry records a spec under the script version that ticked
 		// with it, so each registration gets a version of its own
 		var scriptID uuid.UUID
@@ -321,25 +337,24 @@ func registerUITestPipelines(ctx context.Context, pool *pgxpool.Pool) error {
 			INSERT INTO scripts (tenant_uuid, name, contents) VALUES (@tenant_uuid, @name, @contents) RETURNING id`,
 			pgx.NamedArgs{"tenant_uuid": *tenantUUID, "name": scope.ScriptName, "contents": "# " + uuid.NewString()},
 		).Scan(&scriptID); err != nil {
-			return fmt.Errorf("register %s: insert script: %w", registered.ID, err)
+			return fmt.Errorf("register %s: insert script: %w", name, err)
 		}
-		rawPhases := make([]any, 0, len(uiTestPipelinePhases[scope]))
+		rawPhases := make([]any, 0, len(registered.phases))
 		suites := map[string]any{}
-		for _, phase := range uiTestPipelinePhases[scope] {
+		for _, phase := range registered.phases {
 			// each seeded run records no phase name, so each phase runs a
 			// workflow suite named by its test kind
 			suites[phase.TestKind] = map[string]any{"script_name": "screen.star", "workflow_name": phase.TestKind}
 			rawPhases = append(rawPhases, map[string]any{"name": string(phase.Name), "grouping": map[string]any{"unit": string(phase.ScopeLevel)}, "suite": phase.TestKind})
 		}
-		name := registered.RunSelectionTags[0]
 		spec, err := pipeline.EncodeSpec(map[string]any{"name": name, "suites": suites, "phases": rawPhases})
 		if err != nil {
-			return fmt.Errorf("register %s: %w", registered.ID, err)
+			return fmt.Errorf("register %s: %w", name, err)
 		}
 		if err = pipeline.RegisterPipeline(ctx, pool, pipeline.RegisterPipelineArgs{
 			Scope: scope, ScriptID: scriptID, Name: name, Spec: spec,
 		}); err != nil {
-			return fmt.Errorf("register %s: %w", registered.ID, err)
+			return fmt.Errorf("register %s: %w", name, err)
 		}
 	}
 	return nil

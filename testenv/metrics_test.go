@@ -72,14 +72,16 @@ func TestMetricsHandlerAcrossApplicationClients(t *testing.T) {
 				cfg.Services, cfg.MockDB = services, false
 			}
 			env, startErr := New(ctx, slogt.New(t), cfg)
+			if env != nil {
+				t.Cleanup(func() {
+					if err := env.Close(); err != nil {
+						t.Error(err)
+					}
+				})
+			}
 			if startErr != nil {
 				t.Fatal(startErr)
 			}
-			t.Cleanup(func() {
-				if err := env.Close(); err != nil {
-					t.Error(err)
-				}
-			})
 			runCtx := tenantcontext.WithTenantIDInContext(ctx, "metrics-tenant")
 			run, runErr := env.TemporalService.GetClient().ExecuteWorkflow(runCtx, client.StartWorkflowOptions{TaskQueue: env.TemporalWorker.TaskQueue()}, "observe")
 			if runErr != nil {

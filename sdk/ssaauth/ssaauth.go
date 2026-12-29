@@ -35,6 +35,9 @@ const refreshLead = 30 * time.Second
 
 const defaultRequestTimeout = 30 * time.Second
 
+// ErrEmptyClientSecret lets callers report a configuration error without disclosing the secret file path.
+var ErrEmptyClientSecret = errors.New("client secret file is empty")
+
 // Config describes a single SSA client-credentials identity.
 type Config struct {
 	// TokenURL is the OAuth2 client-credentials token endpoint.
@@ -57,6 +60,9 @@ type Config struct {
 
 	// RequestTimeout bounds the token HTTP call. Defaults to 30s.
 	RequestTimeout time.Duration
+
+	// RejectRedirects keeps Basic credentials on the configured token endpoint.
+	RejectRedirects bool
 }
 
 // Validate reports whether the config can mint tokens. Exactly one of
@@ -103,10 +109,13 @@ func NewTokenSource(cfg Config) (*TokenSource, error) {
 		timeout = defaultRequestTimeout
 	}
 
-	return &TokenSource{
-		cfg:        cfg,
-		httpClient: &http.Client{Timeout: timeout},
-	}, nil
+	httpClient := &http.Client{Timeout: timeout}
+	if cfg.RejectRedirects {
+		httpClient.CheckRedirect = func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}
+	}
+	return &TokenSource{cfg: cfg, httpClient: httpClient}, nil
 }
 
 // Token returns a cached access token, minting a new one when the cache is
@@ -165,7 +174,7 @@ func (t *TokenSource) clientSecret() (string, error) {
 	}
 	trimmed := strings.TrimSpace(string(secret))
 	if trimmed == "" {
-		return "", fmt.Errorf("client secret file %s is empty", t.cfg.ClientSecretPath)
+		return "", ErrEmptyClientSecret
 	}
 	return trimmed, nil
 }

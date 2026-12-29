@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
@@ -110,21 +109,6 @@ func TestLookupNodeIDsPropagatesReadErrors(t *testing.T) {
 	}
 }
 
-// legacyRegistryLookup runs one lookup the way a tick recorded before the
-// compact read did, so it reads whole rows
-func legacyRegistryLookup(t *testing.T, registry noderegistryModule, hostnames []string) (map[string]string, error) {
-	t.Helper()
-	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-	env.OnGetVersion(compactReadsChangeID, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
-	var got map[string]string
-	env.ExecuteWorkflow(func(ctx workflow.Context) error {
-		var err error
-		got, err = newRegistryLookup(registry).LookupNodeIDs(ctx, hostnames)
-		return err
-	})
-	return got, env.GetWorkflowError()
-}
-
 // a lookup reads one row per hostname, never the identifiers beside it: the
 // compact read is the registry's ListNodeIDs, not its full-row listing
 func TestLookupNodeIDsReadsOnlyHostnameAndID(t *testing.T) {
@@ -134,53 +118,18 @@ func TestLookupNodeIDsReadsOnlyHostnameAndID(t *testing.T) {
 	if err != nil || got["n1"] != "d-n1" {
 		t.Fatalf("LookupNodeIDs = %v, %v", got, err)
 	}
-	if counted.compact != 1 || counted.full != 0 {
-		t.Errorf("compact reads = %d, full reads = %d, want one compact read and no full read", counted.compact, counted.full)
+	if counted.compact != 1 {
+		t.Errorf("compact reads = %d, want one", counted.compact)
 	}
 }
 
-func TestLookupNodeIDsDefaultVersionReadsWholeRows(t *testing.T) {
-	t.Parallel()
-	counted := &countingRegistry{MockNodeRegistry: noderegistry.MockNodeRegistry{Nodes: []*noderegistry.DatacenterNode{registryNode("n1", "d-n1")}}}
-	got, err := legacyRegistryLookup(t, counted, []string{"n1"})
-	if err != nil || got["n1"] != "d-n1" {
-		t.Fatalf("LookupNodeIDs = %v, %v", got, err)
-	}
-	if counted.full != 1 || counted.compact != 0 {
-		t.Errorf("full reads = %d, compact reads = %d, want one full read and no compact read", counted.full, counted.compact)
-	}
-}
-
-func TestLookupNodeIDsDefaultVersionRefusesNilResult(t *testing.T) {
-	t.Parallel()
-	if _, err := legacyRegistryLookup(t, &nilResultRegistry{}, []string{"n1"}); err == nil {
-		t.Error("a nil registry result was accepted; dereferencing it would kill the workflow")
-	}
-}
-
-// countingRegistry tells the compact read from the full-row read
+// countingRegistry counts the compact reads
 type countingRegistry struct {
 	noderegistry.MockNodeRegistry
-	compact, full int
+	compact int
 }
 
 func (c *countingRegistry) ListNodeIDs(ctx workflow.Context, args noderegistry.ListNodeIDsArgs) ([]noderegistry.HostnameNodeID, error) {
 	c.compact++
 	return c.MockNodeRegistry.ListNodeIDs(ctx, args)
-}
-
-func (c *countingRegistry) ListNodesWithFilters(ctx workflow.Context, args noderegistry.ListNodesWithFiltersArgs) (*noderegistry.ListNodesWithFiltersResult, error) {
-	c.full++
-	return c.MockNodeRegistry.ListNodesWithFilters(ctx, args)
-}
-
-// nilResultRegistry models a broken registry answering (nil, nil)
-type nilResultRegistry struct{}
-
-func (n *nilResultRegistry) ListNodesWithFilters(_ workflow.Context, _ noderegistry.ListNodesWithFiltersArgs) (*noderegistry.ListNodesWithFiltersResult, error) {
-	return nil, nil
-}
-
-func (n *nilResultRegistry) ListNodeIDs(_ workflow.Context, _ noderegistry.ListNodeIDsArgs) ([]noderegistry.HostnameNodeID, error) {
-	return nil, nil
 }

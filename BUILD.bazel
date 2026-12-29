@@ -102,6 +102,17 @@ nro_charts_with_image_bundle(
     visibility = ["//visibility:public"],
 )
 
+# Publication uses the source chart names under a single registry prefix.
+nro_charts_with_image_bundle(
+    name = "flat_registry_bundle",
+    image = "//cmd/maestro:maestro.image.index",
+    image_acquisition = "local-build-target",
+    tags = [
+        "manual",
+        "no-remote-cache",
+    ],
+)
+
 nro_oci_attest(
     name = "charts_with_image_bundle_attest",
     bundle = ":charts_with_image_bundle",
@@ -141,6 +152,34 @@ nro_oci_bundle(
         "no-remote-cache",
     ],
     visibility = ["//visibility:public"],
+)
+
+# Flat registries share an image/chart namespace. Keep the source chart and
+# original relay bundle names for callers using separate chart paths.
+nro_helm_package(
+    name = "relay_agent_flat_registry_package",
+    srcs = ["@nro_helm//charts:remediation_orchestrator_relay_agent_package_srcs"],
+    chart_name = "maestro-relay-agent",
+    chart_root = "charts/remediation-orchestrator-relay-agent",
+    image = "//cmd/agent:agent.image.index",
+    tags = ["manual"],
+)
+
+nro_helm_oci(
+    name = "relay_agent_flat_registry_oci",
+    chart = ":relay_agent_flat_registry_package",
+    tags = ["manual"],
+)
+
+nro_oci_bundle(
+    name = "relay_agent_flat_registry_bundle",
+    charts = [":relay_agent_flat_registry_oci"],
+    image = "//cmd/agent:agent.image.index",
+    image_acquisition = "local-build-target",
+    tags = [
+        "manual",
+        "no-remote-cache",
+    ],
 )
 
 npm_link_all_packages(name = "node_modules")

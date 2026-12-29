@@ -22,7 +22,6 @@ const registryReadChunkSize = 512
 
 // noderegistryModule is the slice of the node registry the wrapper reads
 type noderegistryModule interface {
-	ListNodesWithFilters(ctx workflow.Context, args noderegistry.ListNodesWithFiltersArgs) (*noderegistry.ListNodesWithFiltersResult, error)
 	ListNodeIDs(ctx workflow.Context, args noderegistry.ListNodeIDsArgs) ([]noderegistry.HostnameNodeID, error)
 }
 
@@ -79,29 +78,10 @@ func (r *registryLookup) LookupNodeIDs(ctx workflow.Context, hostnames []string)
 }
 
 func (r *registryLookup) readCurrentIDs(ctx workflow.Context, hostnames []string, page int) ([]noderegistry.HostnameNodeID, error) {
-	if changeVersion(ctx, compactReadsChangeID) != workflow.DefaultVersion {
-		return r.registry.ListNodeIDs(ctx, noderegistry.ListNodeIDsArgs{
-			ExactHostnamesFilter: hostnames,
-			SyncStatus:           noderegistry.SyncStatusCurrent,
-			Page:                 page,
-			PageSize:             registryReadChunkSize,
-		})
-	}
-	result, err := r.registry.ListNodesWithFilters(ctx, noderegistry.ListNodesWithFiltersArgs{
+	return r.registry.ListNodeIDs(ctx, noderegistry.ListNodeIDsArgs{
 		ExactHostnamesFilter: hostnames,
 		SyncStatus:           noderegistry.SyncStatusCurrent,
 		Page:                 page,
 		PageSize:             registryReadChunkSize,
 	})
-	if err != nil {
-		return nil, err
-	}
-	if result == nil {
-		return nil, fmt.Errorf("node registry lookup returned no result; refusing a producer bug")
-	}
-	rows := make([]noderegistry.HostnameNodeID, len(result.Nodes))
-	for i, node := range result.Nodes {
-		rows[i] = noderegistry.HostnameNodeID{Hostname: node.Hostname, DatacenterNodeID: node.DatacenterNodeID}
-	}
-	return rows, nil
 }

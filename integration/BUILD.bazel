@@ -1496,6 +1496,7 @@ go_test(
     deps = [
         "//sdk/tenantcontext",
         "@com_github_google_uuid//:uuid",
+        "@com_github_jackc_pgx_v5//:pgx",
     ],
 )
 
@@ -2333,10 +2334,12 @@ go_test(
         "//modules/noderegistry",
         "//sdk/core",
         "//sdk/identity",
+        "//sdk/scriptrt",
         "//sdk/scriptserver",
         "//sdk/signalstore",
         "//sdk/store",
         "//sdk/temporaltest",
+        "//sdk/temporalutil",
         "//sdk/tenant",
         "//sdk/tenantcontext",
         "//sdk/workflowexec",
@@ -2344,6 +2347,7 @@ go_test(
         "@io_temporal_go_api//common/v1:common",
         "@io_temporal_go_api//enums/v1:enums",
         "@io_temporal_go_api//history/v1:history",
+        "@io_temporal_go_api//workflowservice/v1:workflowservice",
         "@io_temporal_go_sdk//client",
         "@io_temporal_go_sdk//converter",
         "@io_temporal_go_sdk//workflow",
@@ -2641,9 +2645,13 @@ go_test(
     deps = [
         "//sdk/scriptrt",
         "//sdk/temporaltest",
+        "//sdk/temporalutil",
         "//sdk/tenant",
         "@com_github_google_uuid//:uuid",
+        "@io_temporal_go_api//enums/v1:enums",
+        "@io_temporal_go_api//workflowservice/v1:workflowservice",
         "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//converter",
         "@io_temporal_go_sdk//workflow",
     ],
 )

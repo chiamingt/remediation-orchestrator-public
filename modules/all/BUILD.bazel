@@ -37,6 +37,7 @@ go_library(
         "//modules/kubernetes",
         "//modules/kv",
         "//modules/lakehouse",
+        "//modules/launchlayer",
         "//modules/llm",
         "//modules/logging",
         "//modules/messaging",

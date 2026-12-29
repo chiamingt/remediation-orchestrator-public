@@ -67,7 +67,7 @@ type pendingReceipts struct {
 // batches' moves go out together: each round runs every batch up to its next
 // move, sends those moves as one placement call, and continues each batch whose
 // move landed. A batch stops at its own failure and leaves the others running
-func (t *tickRun) runBatchActions(ctx workflow.Context, pacing *launchPacing) ([]*runReport, []error) {
+func (t *tickRun) runBatchActions(ctx workflow.Context) ([]*runReport, []error) {
 	exec := t.tick.exec
 	reports := make([]*runReport, len(t.batches))
 	errs := make([]error, len(t.batches))
@@ -77,23 +77,14 @@ func (t *tickRun) runBatchActions(ctx workflow.Context, pacing *launchPacing) ([
 		// validate the whole batch as one and skip all of it if any step is
 		// invalid; otherwise the batch could run partway before reaching that step
 		if validatePlan(batch.actions) != nil {
-			reports[i], errs[i] = exec.run(ctx, t.tick.scope, t.tick.pipelineRunID, batch.actions, pacing)
+			reports[i], errs[i] = exec.run(ctx, t.tick.scope, t.tick.pipelineRunID, batch.actions)
 			continue
 		}
 		rest[i] = batch.actions
 	}
-	if changeVersion(ctx, phaseWideRecordsChangeID) != workflow.DefaultVersion {
-		t.recordObservations(ctx, reports, errs, rest)
-	}
+	t.recordObservations(ctx, reports, errs, rest)
 	// after the observations, so a batch whose observation failed sends no launch
-	var launches []PlannedAction
-	var owners []int
-	// TODO: delete the serial launch path with this version gate once no
-	// history recorded before it is retained: the seam's LaunchScreenTest, the
-	// launcher's per-launch Launch and its callers in the action loop
-	if changeVersion(ctx, touchlessBatchLaunchChangeID) != workflow.DefaultVersion {
-		launches, owners = t.takeLaunches(reports, errs, rest)
-	}
+	launches, owners := t.takeLaunches(reports, errs, rest)
 	for {
 		var movers []int
 		var requests []moveRequest
@@ -106,7 +97,7 @@ func (t *tickRun) runBatchActions(ctx workflow.Context, pacing *launchPacing) ([
 			if at < 0 {
 				at = len(rest[i])
 			}
-			part, err := exec.run(ctx, t.tick.scope, t.tick.pipelineRunID, rest[i][:at], pacing)
+			part, err := exec.run(ctx, t.tick.scope, t.tick.pipelineRunID, rest[i][:at])
 			mergeReport(reports[i], part)
 			if err != nil {
 				reports[i].Skipped = append(reports[i].Skipped, rest[i][at:]...)
@@ -124,9 +115,9 @@ func (t *tickRun) runBatchActions(ctx workflow.Context, pacing *launchPacing) ([
 			requests = append(requests, moveRequest{Hostnames: hostnamesOf(move.Nodes), ToRole: move.ToRole, Reason: move.Reason})
 		}
 		// round 1, after every batch's records and resets and before its first
-		// move: where each launch ran when launches ran one at a time
+		// move
 		if len(launches) > 0 {
-			exec.launchAll(ctx, t.tick.scope, launches, owners, reports, errs, pacing.launched)
+			exec.launchAll(ctx, t.tick.scope, launches, owners, reports, errs)
 			launches = nil
 		}
 		if len(movers) == 0 {
@@ -291,14 +282,10 @@ func (t *tickRun) performBatches(ctx workflow.Context) error {
 	if err := t.enterStage(stagePerformBatches); err != nil {
 		return err
 	}
-	// one pacing state for the whole loop: the batch boundary isolates
-	// failures, not launch spacing
-	pacing := &launchPacing{}
-	phaseWide := changeVersion(ctx, phaseWideRecordsChangeID) != workflow.DefaultVersion
-	reports, runErrs := t.runBatchActions(ctx, pacing)
+	reports, runErrs := t.runBatchActions(ctx)
 	pending := t.collectExecutions(reports, runErrs)
 	receipts, receiptErrs := t.prepareReceipts(ctx, pending)
-	t.writeReceipts(ctx, pending, receipts, receiptErrs, phaseWide, pacing)
+	t.writeReceipts(ctx, pending, receipts, receiptErrs)
 	return nil
 }
 
@@ -374,35 +361,25 @@ func (t *tickRun) prepareReceipts(ctx workflow.Context, pending []pendingReceipt
 }
 
 // writeReceipts writes the prepared receipts and appends every batch's
-// execution to the outcome. Under the phase-wide change every batch's effects
-// already ran, so one write carries every receipt whose effect succeeded and a
-// batch whose receipt failed is the only one marked; before it, each batch
-// wrote its own receipts
-func (t *tickRun) writeReceipts(ctx workflow.Context, pending []pendingReceipts, finalReceipts [][]PlannedAction, receiptErrs []error, phaseWide bool, pacing *launchPacing) {
-	var writeErrs []error
-	if phaseWide {
-		landing := make([][]PlannedAction, len(pending))
-		for i := range pending {
-			if receiptErrs[i] == nil {
-				landing[i] = finalReceipts[i]
-			}
+// execution to the outcome. Every batch's effects already ran, so one write
+// carries every receipt whose effect succeeded and a batch whose receipt
+// failed is the only one marked
+func (t *tickRun) writeReceipts(ctx workflow.Context, pending []pendingReceipts, finalReceipts [][]PlannedAction, receiptErrs []error) {
+	landing := make([][]PlannedAction, len(pending))
+	for i := range pending {
+		if receiptErrs[i] == nil {
+			landing[i] = finalReceipts[i]
 		}
-		writeErrs = t.recordPerBatch(ctx, landing)
 	}
+	writeErrs := t.recordPerBatch(ctx, landing)
 	for i, p := range pending {
 		execution, receipts := p.execution, finalReceipts[i]
 		receiptErr := receiptErrs[i]
 		var receiptReport *runReport
-		if phaseWide {
-			if receiptErr == nil && writeErrs[i] != nil {
-				receiptErr = writeErrs[i]
-				receiptReport = &runReport{}
-				receiptReport.failRecords(receipts, receiptErr)
-			}
-		} else if receiptErr == nil && len(receipts) > 0 {
-			// receipts are records only, so the shared pacing passes through
-			// them untouched
-			receiptReport, receiptErr = t.tick.exec.run(ctx, t.tick.scope, t.tick.pipelineRunID, receipts, pacing)
+		if receiptErr == nil && writeErrs[i] != nil {
+			receiptErr = writeErrs[i]
+			receiptReport = &runReport{}
+			receiptReport.failRecords(receipts, receiptErr)
 		}
 		if receiptErr != nil {
 			t.failReceipts(i, &execution, receipts, receiptReport, receiptErr)

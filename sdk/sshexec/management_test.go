@@ -5,15 +5,26 @@ package sshexec
 
 import (
 	"bufio"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"errors"
+	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/neilotoole/slogt"
+	"go.temporal.io/sdk/temporal"
+	"golang.org/x/crypto/ssh"
 )
 
 func TestTerminationCommandUsesRequestedGracePeriod(t *testing.T) {
@@ -368,5 +379,223 @@ func TestIsCleanupOutcome(t *testing.T) {
 		if IsCleanupOutcome(outcome) {
 			t.Errorf("IsCleanupOutcome(%q) = true, want false", outcome)
 		}
+	}
+}
+
+// cleanupReply is how the stand-in SSH server answers the cleanup script.
+type cleanupReply struct {
+	stdout     string
+	stderr     string
+	exitStatus uint32
+	// dropSession ends the session without an exit status, as a connection
+	// lost mid-script does.
+	dropSession bool
+}
+
+// consultedContext records whether its Done channel was requested. Executor is
+// a concrete type, so a test cannot intercept the context RunCleanup hands it.
+// The executor requests Done once a session is open, so a context whose Done
+// was never requested is not the one the executor ran under.
+type consultedContext struct {
+	context.Context
+	consulted atomic.Bool
+}
+
+func (c *consultedContext) Done() <-chan struct{} {
+	c.consulted.Store(true)
+	return c.Context.Done()
+}
+
+func TestRunCleanupClassifiesTheScriptResult(t *testing.T) {
+	const errorType = "TestCleanupFailedError"
+	tests := []struct {
+		name        string
+		reply       cleanupReply
+		wantOutcome string
+		wantLabel   string
+		// wantMessage and wantCause are the non-retryable application error's;
+		// a failure without them must stay retryable.
+		wantMessage string
+		wantCause   string
+	}{
+		{
+			name:        "printed outcome is returned without its newline",
+			reply:       cleanupReply{stdout: "terminated\n"},
+			wantOutcome: OutcomeTerminated,
+			wantLabel:   OutcomeTerminated,
+		},
+		{
+			name:        "non-zero exit carries the script's stderr",
+			reply:       cleanupReply{stderr: "ssh_cancel_cleanup_missing_pid\n", exitStatus: 1},
+			wantLabel:   "termination_failure",
+			wantMessage: "remote command cancellation cleanup failed",
+			wantCause:   "cleanup exited with status 1: ssh_cancel_cleanup_missing_pid",
+		},
+		{
+			name:        "non-zero exit wins over a printed outcome",
+			reply:       cleanupReply{stdout: "terminated\n", exitStatus: 1},
+			wantLabel:   "termination_failure",
+			wantMessage: "remote command cancellation cleanup failed",
+			wantCause:   "cleanup exited with status 1: ",
+		},
+		{
+			name:        "clean exit without an outcome",
+			reply:       cleanupReply{stdout: "stopped\n"},
+			wantLabel:   "execution_failure",
+			wantMessage: "remote command cancellation cleanup returned an invalid outcome",
+			wantCause:   "invalid cleanup outcome",
+		},
+		{
+			name:      "session lost before the script reports",
+			reply:     cleanupReply{dropSession: true},
+			wantLabel: "execution_failure",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			executor, commands := startCleanupServer(t, tt.reply)
+			ctx := &consultedContext{Context: t.Context()}
+			var labels []string
+
+			outcome, err := RunCleanup(ctx, executor, CleanupOptions{
+				ManagementDirectory:   "/tmp/run",
+				KeepDescendantsAlive:  true,
+				GracePeriod:           12 * time.Second,
+				NonRetryableErrorType: errorType,
+			}, func(label string) { labels = append(labels, label) })
+
+			if outcome != tt.wantOutcome {
+				t.Errorf("RunCleanup() outcome = %q, want %q", outcome, tt.wantOutcome)
+			}
+			if !slices.Equal(labels, []string{tt.wantLabel}) {
+				t.Errorf("RunCleanup() recorded %q, want only %q", labels, tt.wantLabel)
+			}
+			// A type assertion, as Temporal uses: a wrapped application error
+			// would be retried.
+			applicationErr, isApplicationErr := err.(*temporal.ApplicationError)
+			switch {
+			case tt.wantOutcome != "":
+				if err != nil {
+					t.Errorf("RunCleanup() error = %v, want nil", err)
+				}
+			case tt.wantMessage == "":
+				var missing *ssh.ExitMissingError
+				if isApplicationErr || !errors.As(err, &missing) || !strings.HasPrefix(err.Error(), "execute SSH cancellation cleanup: ") {
+					t.Errorf("RunCleanup() error = %T %v, want the executor's error wrapped as a plain, retryable one", err, err)
+				}
+			case !isApplicationErr:
+				t.Errorf("RunCleanup() error = %T %v, want a *temporal.ApplicationError", err, err)
+			default:
+				if applicationErr.Message() != tt.wantMessage || applicationErr.Type() != errorType || !applicationErr.NonRetryable() {
+					t.Errorf("RunCleanup() error = (%q, type %q, non-retryable %t), want (%q, type %q, non-retryable true)",
+						applicationErr.Message(), applicationErr.Type(), applicationErr.NonRetryable(), tt.wantMessage, errorType)
+				}
+				if cause := errors.Unwrap(applicationErr); cause == nil || cause.Error() != tt.wantCause {
+					t.Errorf("RunCleanup() cause = %v, want %q", cause, tt.wantCause)
+				}
+			}
+			select {
+			case command := <-commands:
+				if command != TerminationCommand("/tmp/run", true, 12*time.Second) {
+					t.Errorf("RunCleanup() ran a script that differs from TerminationCommand for the same arguments")
+				}
+				if !ctx.consulted.Load() {
+					t.Errorf("RunCleanup() ran the script under a context other than the one it was given")
+				}
+			default:
+				t.Errorf("RunCleanup() ran no command")
+			}
+		})
+	}
+}
+
+func TestRunCleanupRequiresRecord(t *testing.T) {
+	executor, commands := startCleanupServer(t, cleanupReply{stdout: "terminated\n"})
+
+	_, err := RunCleanup(t.Context(), executor, CleanupOptions{ManagementDirectory: "/tmp/run"}, nil)
+
+	if !errors.Is(err, ErrInvalidConfiguration) {
+		t.Errorf("RunCleanup() error = %v, want invalid configuration", err)
+	}
+	// The refusal has to come first: a script that ran would have an outcome
+	// that nothing recorded.
+	select {
+	case <-commands:
+		t.Errorf("RunCleanup() ran the script, want no command")
+	default:
+	}
+}
+
+// startCleanupServer returns an executor connected to an in-process SSH server
+// that answers its first command with reply, and the channel that command
+// arrives on. A real host cannot stand in: the cleanup script never prints an
+// invalid outcome.
+func startCleanupServer(t *testing.T, reply cleanupReply) (*Executor, <-chan string) {
+	t.Helper()
+	_, hostKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("GenerateKey() error = %v", err)
+	}
+	signer, err := ssh.NewSignerFromKey(hostKey)
+	if err != nil {
+		t.Fatalf("NewSignerFromKey() error = %v", err)
+	}
+	serverConfig := &ssh.ServerConfig{NoClientAuth: true}
+	serverConfig.AddHostKey(signer)
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("net.Listen() error = %v", err)
+	}
+	t.Cleanup(func() { listener.Close() })
+
+	commands := make(chan string, 1)
+	go func() {
+		conn, acceptErr := listener.Accept()
+		if acceptErr != nil {
+			return
+		}
+		serveCleanupSession(conn, serverConfig, reply, commands)
+	}()
+
+	client, err := ssh.Dial("tcp", listener.Addr().String(), &ssh.ClientConfig{
+		User:            "tester",
+		HostKeyCallback: ssh.FixedHostKey(signer.PublicKey()),
+	})
+	if err != nil {
+		t.Fatalf("ssh.Dial() error = %v", err)
+	}
+	t.Cleanup(func() { client.Close() })
+	return &Executor{Logger: slogt.New(t), Client: client}, commands
+}
+
+func serveCleanupSession(conn net.Conn, config *ssh.ServerConfig, reply cleanupReply, commands chan<- string) {
+	_, channels, requests, err := ssh.NewServerConn(conn, config)
+	if err != nil {
+		return
+	}
+	go ssh.DiscardRequests(requests)
+	for newChannel := range channels {
+		channel, channelRequests, acceptErr := newChannel.Accept()
+		if acceptErr != nil {
+			return
+		}
+		for request := range channelRequests {
+			if request.Type != "exec" {
+				_ = request.Reply(false, nil)
+				continue
+			}
+			var payload struct{ Command string }
+			_ = ssh.Unmarshal(request.Payload, &payload)
+			commands <- payload.Command
+			_ = request.Reply(true, nil)
+			if !reply.dropSession {
+				_, _ = io.WriteString(channel, reply.stdout)
+				_, _ = io.WriteString(channel.Stderr(), reply.stderr)
+				_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{reply.exitStatus}))
+			}
+			break
+		}
+		channel.Close()
 	}
 }

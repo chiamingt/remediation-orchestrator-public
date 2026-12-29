@@ -14,13 +14,14 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
 // mcpIsolationTenantTOML is the minimal tenant config for MCP history tools:
 // the history module backs node_history, and recidivism rides history.
-// node_registry_lookup needs no table: noderegistry loads on every tenant.
+// The node registry tools need no table: noderegistry loads on every tenant.
 const mcpIsolationTenantTOML = `
 [modules.history]
 `
@@ -171,6 +172,15 @@ func TestMCPTenantIsolation(t *testing.T) {
 				hostname:                tenant.id + "-node",
 				tenant.id + "-hostname": sharedID,
 			})
+			// Both tenants reassigned machine-17 from the shared ID to their own node.
+			if _, err := env.Pool.Exec(ctx, `
+				INSERT INTO datacenter_node_identifiers (tenant_uuid, datacenter_node_id, system_name, system_node_id, updated_at, version)
+				VALUES (@tenant, @previous, 'inventory', 'machine-17', NOW(), 0),
+				       (@tenant, @previous, 'inventory', 'machine-18', NOW(), 1),
+				       (@tenant, @current, 'inventory', 'machine-17', NOW(), 0)`,
+				pgx.NamedArgs{"tenant": tenant.uuid, "previous": sharedID, "current": tenant.id + "-node"}); err != nil {
+				t.Fatalf("seed registry identifiers for %s: %v", tenant.id, err)
+			}
 		}
 
 		for _, tenant := range tenants {
@@ -181,19 +191,31 @@ func TestMCPTenantIsolation(t *testing.T) {
 			if status != http.StatusOK || session == "" {
 				t.Fatalf("initialize for %s: status %d, body %s", tenant.id, status, body)
 			}
+			want := map[string]seededRegistryNode{
+				tenant.id + "-node": {hostname: hostname, systemNodeID: "machine-17"},
+				sharedID:            {hostname: tenant.id + "-hostname", systemNodeID: "machine-18", identifierVersion: 1},
+			}
 			for j, tc := range []struct {
-				key, value, wantHostname, wantID string
+				arguments, wantID string
 			}{
-				{"hostname", hostname, hostname, tenant.id + "-node"},
-				{"datacenter_node_id", sharedID, tenant.id + "-hostname", sharedID},
+				{fmt.Sprintf(`{"hostname":%q}`, hostname), tenant.id + "-node"},
+				{fmt.Sprintf(`{"datacenter_node_id":%q}`, sharedID), sharedID},
+				{`{"system_name":"inventory","system_node_id":"machine-17"}`, tenant.id + "-node"},
 			} {
-				request := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"node_registry_lookup","arguments":{%q:%q}}}`, j+2, tc.key, tc.value)
+				request := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"node_registry_lookup","arguments":%s}}`, j+2, tc.arguments)
 				status, _, body := mcpPost(t, env, tenant.id, "", session, request)
 				if status != http.StatusOK {
-					t.Fatalf("%s lookup by %s: status %d, body %s", tenant.id, tc.key, status, body)
+					t.Fatalf("%s lookup by %s: status %d, body %s", tenant.id, tc.arguments, status, body)
 				}
-				requireSeededRegistryRecord(t, body, tenant.uuid, tc.wantHostname, tc.wantID)
+				requireSeededRegistryRecord(t, body, tenant.uuid, tc.wantID, want[tc.wantID])
 			}
+
+			request := `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"node_registry_list","arguments":{}}}`
+			listStatus, _, listBody := mcpPost(t, env, tenant.id, "", session, request)
+			if listStatus != http.StatusOK {
+				t.Fatalf("%s list: status %d, body %s", tenant.id, listStatus, listBody)
+			}
+			requireSeededRegistryPage(t, listBody, tenant.uuid, want)
 		}
 	})
 }

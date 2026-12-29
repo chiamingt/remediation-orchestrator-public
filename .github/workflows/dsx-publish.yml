@@ -1,0 +1,94 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Publish image and charts
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release candidate or stable tag
+        required: true
+        type: string
+      sha:
+        description: Full commit SHA of that release
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  PUBLISH_TAG: ${{ inputs.tag }}
+  PUBLISH_SHA: ${{ github.event_name == 'push' && github.sha || inputs.sha }}
+
+jobs:
+  select:
+    if: github.repository == 'dsx-ai-factory/remediation-orchestrator' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
+      version: ${{ steps.source.outputs.version }}
+    steps:
+      - name: Check out trusted main helpers
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate source before entering the publishing environment
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B .github/scripts/publish_source.py
+
+  publish:
+    needs: select
+    runs-on: linux-amd64-cpu32
+    timeout-minutes: 120
+    environment: dsx-publish
+    concurrency:
+      group: dsx-publish-${{ needs.select.outputs.version }}
+      cancel-in-progress: false
+    env:
+      SOURCE_SHA: ${{ needs.select.outputs.sha }}
+      VERSION: ${{ needs.select.outputs.version }}
+    steps:
+      - name: Check out trusted main helpers
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build isolated bundles without credentials
+        run: bash .github/scripts/publish_build.sh
+      - name: Install pinned tools from main
+        run: |
+          set -euo pipefail
+          for tool in yq oras; do
+            read -r url checksum < <(jq -er --arg tool "$tool" '
+              .[$tool].binaries[] | select(.os == "linux" and .cpu == "x86_64") |
+              [.url, .sha256] | @tsv' helm/bazel/tools.lock.json)
+            curl --fail --location --retry 3 --output "$RUNNER_TEMP/$tool" "$url"
+            echo "$checksum  $RUNNER_TEMP/$tool" | sha256sum --check -
+          done
+          mv "$RUNNER_TEMP/oras" "$RUNNER_TEMP/oras.tar.gz"
+          tar -xzf "$RUNNER_TEMP/oras.tar.gz" -C "$RUNNER_TEMP" oras
+          chmod +x "$RUNNER_TEMP/oras" "$RUNNER_TEMP/yq"
+      - name: Recheck release refs before publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B .github/scripts/publish_source.py
+      - name: Verify bundles and publish immutable references
+        env:
+          NGC_API_KEY: ${{ secrets.NGC_API_KEY }}
+          NVCR_REGISTRY: ${{ secrets.NVCR_REGISTRY }}
+        run: |
+          python3 -B .github/scripts/publish_bundle.py \
+            --bundle "$RUNNER_TEMP/bundle/flat_registry_bundle" \
+            --agent-bundle "$RUNNER_TEMP/bundle/relay_agent_flat_registry_bundle" \
+            --sha "$SOURCE_SHA" --version "$VERSION" \
+            --oras "$RUNNER_TEMP/oras" --yq "$RUNNER_TEMP/yq"

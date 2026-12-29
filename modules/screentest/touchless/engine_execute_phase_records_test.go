@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
@@ -154,19 +153,6 @@ func TestPerformBatchesReceiptsVisibleToTheNextPhase(t *testing.T) {
 	}
 }
 
-// a tick recorded before the change keeps one observation write and one
-// receipts write per group
-func TestPerformBatchesBeforeTheChangeWritesPerBatch(t *testing.T) {
-	t.Parallel()
-	cluster := newFakeCluster()
-	performLockstepBeforeChange(t, cluster, threeLaunchBatches()...)
-
-	want := []string{"record:1", "launch:n1", "record:1", "launch:n2", "record:1", "launch:n3", "record:1", "record:1", "record:1"}
-	if got := callKinds(cluster.calls); !reflect.DeepEqual(got, want) {
-		t.Errorf("calls = %v, want %v", got, want)
-	}
-}
-
 // a failed chunk call fails exactly the records with parts in it; the records
 // whose chunks went out still land
 func TestRecordTransitionsEachFailedChunkFailsOnlyItsRecords(t *testing.T) {
@@ -194,49 +180,28 @@ func TestRecordTransitionsEachFailedChunkFailsOnlyItsRecords(t *testing.T) {
 	}
 }
 
-// a flush recorded before the phase-wide change stops at its first failure,
-// while the new writer keeps sending records on other nodes
-func TestRecordTransitionsStopsAtFailureOnlyBeforeTheChange(t *testing.T) {
+// a flush keeps sending records on other nodes past a failed write
+func TestRecordTransitionsKeepsSendingPastAFailure(t *testing.T) {
 	t.Parallel()
-	records := func() []PlannedAction {
-		var out []PlannedAction
-		for _, group := range []struct {
-			prefix string
-			size   int
-		}{{"a", 600}, {"b", 600}, {"c", 300}} {
-			prefix := group.prefix
-			nodes := make([]NodeRef, group.size)
-			for i := range nodes {
-				nodes[i] = NodeRef{DatacenterNodeID: fmt.Sprintf("d-%s%d", prefix, i), Hostname: fmt.Sprintf("%s%d", prefix, i)}
-			}
-			out = append(out, newRecordAction(pipeline.PhaseSNST, nodes,
-				pipeline.NodeTransitionPhasePassed, pipeline.PhaseStatusPassed, pipeline.ReasonCodeNone, "passed"))
+	var records []PlannedAction
+	for _, group := range []struct {
+		prefix string
+		size   int
+	}{{"a", 600}, {"b", 600}, {"c", 300}} {
+		prefix := group.prefix
+		nodes := make([]NodeRef, group.size)
+		for i := range nodes {
+			nodes[i] = NodeRef{DatacenterNodeID: fmt.Sprintf("d-%s%d", prefix, i), Hostname: fmt.Sprintf("%s%d", prefix, i)}
 		}
-		return out
+		records = append(records, newRecordAction(pipeline.PhaseSNST, nodes,
+			pipeline.NodeTransitionPhasePassed, pipeline.PhaseStatusPassed, pipeline.ReasonCodeNone, "passed"))
 	}
 	// the records span two chunks, and the first write fails
-	t.Run("before the change", func(t *testing.T) {
-		t.Parallel()
-		fake := &fakeScreentest{err: errBoom, errOnWrite: 1}
-		env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-		env.OnGetVersion(phaseWideRecordsChangeID, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
-		var err error
-		env.ExecuteWorkflow(func(ctx workflow.Context) error {
-			err = newPipelineRecorder(fake, pipelineBindings{}).RecordTransitions(ctx, 1, records())
-			return nil
-		})
-		if err == nil || fake.writes != 1 {
-			t.Errorf("err = %v, writes = %d, want the failure returned and nothing sent after it", err, fake.writes)
-		}
-	})
-	t.Run("phase-wide", func(t *testing.T) {
-		t.Parallel()
-		fake := &fakeScreentest{err: errBoom, errOnWrite: 1}
-		err := newPipelineRecorder(fake, pipelineBindings{}).RecordTransitions(nil, 1, records())
-		if err == nil || fake.writes != 2 {
-			t.Errorf("err = %v, writes = %d, want the failure returned and the disjoint records still sent", err, fake.writes)
-		}
-	})
+	fake := &fakeScreentest{err: errBoom, errOnWrite: 1}
+	err := newPipelineRecorder(fake, pipelineBindings{}).RecordTransitions(nil, 1, records)
+	if err == nil || fake.writes != 2 {
+		t.Errorf("err = %v, writes = %d, want the failure returned and the disjoint records still sent", err, fake.writes)
+	}
 }
 
 // chainedRecords is a PHASE_PASSED over a full chunk of nodes, then a

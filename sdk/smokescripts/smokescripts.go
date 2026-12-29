@@ -66,7 +66,7 @@ func ID(name string) uuid.UUID {
 //
 // The module and script name are joined with "." so the result carries at least
 // two periods (e.g. "ssh.smoketest.star"). User script uploads must have exactly
-// one period (see the script-server create/batch handlers), so this form is
+// one period (see the script upload handler), so this form is
 // structurally impossible to create as a user script -- the overlay can never
 // shadow a legitimately uploaded script. IsReservedScriptName enforces the same
 // reservation defensively at write time.
@@ -162,7 +162,7 @@ func (o *overlayStore) GetScript(ctx context.Context, id uuid.UUID) (*scriptrt.S
 }
 
 // IsReservedScriptName reports whether name is served by an embedded smoke-test
-// script. The script-server create/batch handlers reject uploads with a
+// script. The script upload handler rejects uploads with a
 // reserved name so a user script can never be shadowed by the overlay (the
 // overlay resolves embedded names before the base store on read).
 func (o *overlayStore) IsReservedScriptName(name string) bool {

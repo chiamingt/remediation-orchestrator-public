@@ -51,35 +51,6 @@ func (s TouchlessSeam) ResolveScreenTest(ctx workflow.Context, scriptName, workf
 	return touchless.NewResolvedScreenTest(validator, declaredLaunchArgs), nil
 }
 
-// LaunchScreenTest applies the seam's launch pins over the module's gated launch
-func (s TouchlessSeam) LaunchScreenTest(ctx workflow.Context, args touchless.ScreenTestLaunchArgs) (bool, string, []string, error) {
-	validator, ok := args.Test.Handle().(*Validator)
-	if !ok {
-		return false, "", nil, fmt.Errorf("launch carries a %T, not a resolved validator; refusing a producer bug", args.Test.Handle())
-	}
-	validator = dispatchSuiteValidator(validator, args.PhaseName)
-	return s.Module.LaunchScreenTest(ctx, LaunchScreenTestArgs{
-		ScreenTestLaunchOptions: args.ScreenTestLaunchOptions,
-		Validator:               validator,
-		// The pipeline owns cohort selection and does not wait for test completion.
-		SieveConfig: nil, RunAsync: true,
-	})
-}
-
-// dispatchSuiteValidator copies the already-resolved dispatch preset so its
-// recorded phase identifies this suite without renaming the shared preset.
-// An empty phaseName requests no override.
-func dispatchSuiteValidator(validator *Validator, phaseName string) *Validator {
-	if phaseName == "" {
-		return validator
-	}
-	resolved := *validator
-	phase := *validator.phaseConfigs[0]
-	phase.PhaseName = phaseName
-	resolved.phaseConfigs = []*FixedPhaseConfig{&phase}
-	return &resolved
-}
-
 func (s TouchlessSeam) GetOrCreatePipelineRun(ctx workflow.Context, scope pipeline.PipelineScope) (int64, error) {
 	return s.Module.GetOrCreatePipelineRun(ctx, scope)
 }

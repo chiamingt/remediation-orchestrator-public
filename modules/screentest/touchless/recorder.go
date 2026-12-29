@@ -49,15 +49,11 @@ type recordPart struct {
 // that graduates many small groups does not pay a call per record. A skipped or failed node
 // errors the call: a silently missing record is a lie the projection tells forever.
 //
-// An unbound role is a producer bug, so it fails the call before any write. Before the
-// phase-wide change any failure stopped the call. Under it the records on unrelated nodes still
-// write, and a record is held back only when an earlier record on one of its nodes failed: a
-// later record can depend on an earlier one (a pass before its move), and the held-back rest
-// re-emits next tick
+// An unbound role is a producer bug, so it fails the call before any write. The records on
+// unrelated nodes still write, and a record is held back only when an earlier record on one of
+// its nodes failed: a later record can depend on an earlier one (a pass before its move), and
+// the held-back rest re-emits next tick
 func (r *pipelineRecorder) RecordTransitions(ctx workflow.Context, pipelineRunID int64, records []PlannedAction) error {
-	if changeVersion(ctx, batchedTransitionRecordsChangeID) == workflow.DefaultVersion {
-		return r.recordEachTransition(ctx, pipelineRunID, records)
-	}
 	for _, record := range records {
 		if _, err := r.recordHeader(pipelineRunID, record); err != nil {
 			return err
@@ -71,13 +67,6 @@ func (r *pipelineRecorder) RecordTransitions(ctx workflow.Context, pipelineRunID
 // records no earlier failed record shares a node with, so one group's failure
 // leaves the other groups' records written
 func (r *pipelineRecorder) RecordTransitionsEach(ctx workflow.Context, pipelineRunID int64, records []PlannedAction) []error {
-	if changeVersion(ctx, batchedTransitionRecordsChangeID) == workflow.DefaultVersion {
-		errs := make([]error, len(records))
-		for i, record := range records {
-			errs[i] = r.recordEachTransition(ctx, pipelineRunID, []PlannedAction{record})
-		}
-		return errs
-	}
 	return r.recordBatched(ctx, pipelineRunID, records)
 }
 
@@ -90,15 +79,10 @@ func firstError(errs []error) error {
 	return nil
 }
 
-// recordBatched answers one error per record. A tick recorded before the
-// phase-wide change stopped at the first failure, and replays that way
+// recordBatched answers one error per record
 func (r *pipelineRecorder) recordBatched(ctx workflow.Context, pipelineRunID int64, records []PlannedAction) []error {
-	stopAtFailure := changeVersion(ctx, phaseWideRecordsChangeID) == workflow.DefaultVersion
 	chunks, buildErrs := r.buildChunks(pipelineRunID, records)
-	if stopAtFailure && firstError(buildErrs) != nil {
-		return buildErrs
-	}
-	return r.sendChunks(ctx, records, chunks, buildErrs, stopAtFailure)
+	return r.sendChunks(ctx, records, chunks, buildErrs)
 }
 
 // buildChunks packs the records' parts into write calls and answers each
@@ -157,7 +141,7 @@ build:
 // on one of its nodes failed, since it can depend on that record; a later
 // record's failure never holds back an earlier one, which has nothing to wait
 // for. A chunk's call error fails exactly the records with parts in it
-func (r *pipelineRecorder) sendChunks(ctx workflow.Context, records []PlannedAction, chunks [][]recordPart, buildErrs []error, stopAtFailure bool) []error {
+func (r *pipelineRecorder) sendChunks(ctx workflow.Context, records []PlannedAction, chunks [][]recordPart, buildErrs []error) []error {
 	errs := slices.Clone(buildErrs)
 	// firstFailed is the lowest index of a failed record on each node
 	firstFailed := map[string]int{}
@@ -193,9 +177,6 @@ func (r *pipelineRecorder) sendChunks(ctx workflow.Context, records []PlannedAct
 	}
 
 	for _, all := range chunks {
-		if stopAtFailure && firstError(errs) != nil {
-			return errs
-		}
 		var parts []recordPart
 		for _, part := range all {
 			if errs[part.at] == nil {
@@ -248,33 +229,6 @@ func (r *pipelineRecorder) sendChunks(ctx workflow.Context, records []PlannedAct
 		}
 	}
 	return errs
-}
-
-// recordEachTransition replays ticks recorded before batching: one call per record chunk, so an
-// unbound role refuses only once the records before it landed
-func (r *pipelineRecorder) recordEachTransition(ctx workflow.Context, pipelineRunID int64, records []PlannedAction) error {
-	for _, record := range records {
-		header, err := r.recordHeader(pipelineRunID, record)
-		if err != nil {
-			return err
-		}
-		for chunk := range slices.Chunk(record.Nodes, recordChunkSize) {
-			args := header.args
-			args.Nodes = batchNodes(chunk)
-			result, err := r.screentest.BatchApplyNodeTransition(ctx, args)
-			if err != nil {
-				return fmt.Errorf("record %s for %d nodes at phase %s: %w", record.TransitionType, len(chunk), record.Phase, err)
-			}
-			if result == nil {
-				return fmt.Errorf("record %s at phase %s returned no result; refusing a producer bug", record.TransitionType, record.Phase)
-			}
-			if len(result.SkippedHostnames) > 0 || len(result.FailedNodes) > 0 {
-				return fmt.Errorf("record %s at phase %s did not land for every node (skipped %v, failed %v)",
-					record.TransitionType, record.Phase, result.SkippedHostnames, result.FailedNodes)
-			}
-		}
-	}
-	return nil
 }
 
 // fitRecordPart is the header over the most of nodes, up to limit, whose

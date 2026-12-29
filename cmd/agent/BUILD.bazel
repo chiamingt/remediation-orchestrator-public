@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+load("@container_structure_test//:defs.bzl", "container_structure_test")
 load("@rules_go//go:def.bzl", "go_library")
 load("//rules/go:defs.bzl", "go_binary", "go_test")
 
@@ -27,11 +28,10 @@ go_library(
 
 go_binary(
     name = "agent",
-    base_image = "//validation/images/debian_curl:noble",
+    base_image = "//validation/images/debian_curl:nro_runtime",
     embed = [":agent_lib"],
     oci = True,
-    # This image is published by the dedicated Maestro image job, which supplies
-    # its DSX repository at release time.
+    # Publication supplies the private repository at release time.
     push_to_registry = False,
     visibility = ["//visibility:public"],
 )
@@ -44,4 +44,13 @@ go_test(
         "@com_github_neilotoole_slogt//:slogt",
         "@org_golang_google_grpc//:grpc",
     ],
+)
+
+container_structure_test(
+    name = "agent_image_test",
+    size = "medium",
+    configs = ["image_test.yaml"],
+    driver = "tar",
+    image = ":agent.image.tar",
+    tags = ["manual"],
 )

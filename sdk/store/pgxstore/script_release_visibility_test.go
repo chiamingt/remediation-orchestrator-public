@@ -204,7 +204,7 @@ func TestReleaseVisibilityAndLegacyWriterFence(t *testing.T) {
 			_, err := s.AddNewScript(ctx, "new.star", "new", "legacy-user")
 			return err
 		}},
-		{name: "batch upload", run: func() error {
+		{name: "atomic script write", run: func() error {
 			_, err := s.WriteScriptsAtomically(ctx, []store.ScriptWrite{{
 				ScriptName:     "new.star",
 				ScriptContents: "new",

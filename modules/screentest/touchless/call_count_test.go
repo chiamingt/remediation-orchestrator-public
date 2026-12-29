@@ -13,7 +13,6 @@ import (
 	"strings"
 	"testing"
 
-	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
@@ -185,30 +184,6 @@ func TestLookupNodeIDsMemoKeepsTheAmbiguityError(t *testing.T) {
 	tick := &TickContext{deps: Deps{Registry: registry}, memo: tickMemo{nodeIDs: readMemo[string, string]{}}}
 	if _, err := lookupNodeIDs(nil, tick, []string{"n1"}); err == nil || !strings.Contains(err.Error(), "n1") {
 		t.Errorf("ambiguous identity = %v, want a refusal naming the hostname", err)
-	}
-}
-
-// a tick recorded before the registry memo asked at every site
-func TestRegistryDefaultVersionAsksEveryCall(t *testing.T) {
-	t.Parallel()
-	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-	env.OnGetVersion(compactReadsChangeID, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
-	cluster := newFakeCluster()
-	cluster.nodeIDs = map[string]string{"n1": "d-n1"}
-	tick := &TickContext{deps: cluster.deps(), memo: tickMemo{nodeIDs: readMemo[string, string]{}}}
-	env.ExecuteWorkflow(func(ctx workflow.Context) error {
-		for range 2 {
-			if _, err := lookupNodeIDs(ctx, tick, []string{"n1"}); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err := env.GetWorkflowError(); err != nil {
-		t.Fatal(err)
-	}
-	if len(cluster.lookupCalls) != 2 {
-		t.Errorf("registry calls = %v, want each lookup to ask", cluster.lookupCalls)
 	}
 }
 
@@ -390,7 +365,7 @@ func freshnessAcrossPhases(t *testing.T, cluster *fakeCluster, between []Planned
 	t.Helper()
 	got, err := freshnessAround(nil, liveScope(t), cluster, func(_ *Module, tick *TickContext) {
 		// a failed effect is the case under test, so the error is expected
-		_, _ = tick.exec.run(nil, tick.scope, tick.pipelineRunID, between, &launchPacing{})
+		_, _ = tick.exec.run(nil, tick.scope, tick.pipelineRunID, between)
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -455,7 +430,6 @@ func TestEffectMakesTheNextPhaseReadFresh(t *testing.T) {
 	for name, action := range map[string]PlannedAction{
 		"move":   newMoveAction("SNST", node, "breakfix", "failed SNST"),
 		"resume": newResumeAction("SNST", node, "resumed"),
-		"launch": newLaunchAction("SNST", groupingUnitNode, node, "st", "snst", "g", 1, 0, nil, nil, nil),
 	} {
 		action := action
 		t.Run(name, func(t *testing.T) {
@@ -463,6 +437,23 @@ func TestEffectMakesTheNextPhaseReadFresh(t *testing.T) {
 			wantFreshness(t, freshnessAcrossPhases(t, freshnessCluster(), []PlannedAction{action}), placementFresh, placementFresh, placementRecent)
 		})
 	}
+	// exec.run refuses a launch, so a launch reaches the world only through the batch pass
+	t.Run("launch", func(t *testing.T) {
+		t.Parallel()
+		cluster := freshnessCluster()
+		launch := newLaunchAction("SNST", groupingUnitNode, node, "st", "snst", "g", 1, 0, nil, nil, nil)
+		got, err := freshnessAround(nil, liveScope(t), cluster, func(module *Module, tick *TickContext) {
+			run := &tickRun{m: module, tick: tick, batches: []groupBatch{{label: "g", actions: []PlannedAction{launch}, groups: []string{"g"}}}}
+			run.runBatchActions(nil)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(cluster.launchCalls) != 1 {
+			t.Fatalf("launch calls = %d, want the launch sent through the batch pass", len(cluster.launchCalls))
+		}
+		wantFreshness(t, got, placementFresh, placementFresh, placementRecent)
+	})
 }
 
 func TestFailedEffectStillMakesTheNextPhaseReadFresh(t *testing.T) {
@@ -493,7 +484,7 @@ func TestBatchedMoveMakesTheNextPhaseReadFresh(t *testing.T) {
 	cluster := freshnessCluster()
 	got, err := freshnessAround(nil, liveScope(t), cluster, func(module *Module, tick *TickContext) {
 		run := &tickRun{m: module, tick: tick, batches: []groupBatch{{label: "b1", actions: moveBatch("n1", "breakfix"), groups: []string{"b1"}}}}
-		run.runBatchActions(nil, &launchPacing{})
+		run.runBatchActions(nil)
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -518,22 +509,4 @@ func TestExecutorMoveGroupsMarksTheEffectOnce(t *testing.T) {
 	if exec.takeEffected() {
 		t.Fatal("takeEffected did not clear the mark")
 	}
-}
-
-// a tick recorded before change-driven sync waited on every population read
-func TestQuietTickDefaultVersionReadsFreshEveryPhase(t *testing.T) {
-	t.Parallel()
-	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-	env.OnGetVersion(changeDrivenSlurmSyncChangeID, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
-	scope := liveScope(t)
-	var got []placementFreshness
-	env.ExecuteWorkflow(func(ctx workflow.Context) error {
-		var err error
-		got, err = freshnessAround(ctx, scope, freshnessCluster(), func(*Module, *TickContext) {})
-		return err
-	})
-	if err := env.GetWorkflowError(); err != nil {
-		t.Fatal(err)
-	}
-	wantFreshness(t, got, placementFreshEveryRead, placementFreshEveryRead, placementFreshEveryRead)
 }

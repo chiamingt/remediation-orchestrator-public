@@ -171,6 +171,12 @@
         "setup": "- Load the module with CDC disabled:\n\n```toml\n[modules.lakehouse]\n```\n\n- For CDC, configure source DSNs, Databricks credentials, bucket settings and source-host allowlists using the [configuration fields](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/lakehouse/cdc/config.go). Set `cdc_enabled = true` and apply the updated tenant configuration.\n- POST `/lakehouse/cdc/prepare-source` and wait for the preparation workflow to succeed. Then POST `/lakehouse/cdc/start`."
     },
     {
+        "name": "launchlayer",
+        "prerequisites": "- Access to the LaunchLayer Compute API and an authorized SSA client.\n- Operator-managed worker environment settings keyed by NRO tenant UUID.",
+        "guidance": "Inspects compute instances and submits and tracks lifecycle operations. Check the terminal outcome and instance health before treating a node as recovered.",
+        "setup": "- Enable `[modules.launchlayer]` and configure the worker environment. See the [LaunchLayer guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/launchlayer/README.md)."
+    },
+    {
         "name": "llm",
         "prerequisites": "- URL for an OpenAI-compatible chat-completions API\n- API key for that URL",
         "setup": "- Set `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL` in the worker environment and add tenant configuration:\n\n```toml\n[modules.llm]\nbase_url = \"{env:LLM_BASE_URL}\"\napi_key = \"{env:LLM_API_KEY}\"\ndefault_model = \"{env:LLM_MODEL}\"\n```\n\n- [Module documentation](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/llm/README.md).",

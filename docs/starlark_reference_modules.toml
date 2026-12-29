@@ -37,6 +37,8 @@ kube_config_path = "/tmp/docs-kubeconfig"
 sync_nodes_interval = "1h"
 cr_status_polling_interval = "30s"
 
+[modules.launchlayer]
+
 [modules.llm]
 api_key = "docs-token"
 base_url = "https://api.openai.com/v1/"

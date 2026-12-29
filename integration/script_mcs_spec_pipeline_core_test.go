@@ -271,10 +271,6 @@ screentest.validator(register_workflow(workload_screen_test_nemo_only))
 // can be shown to fail the whole tick instead of thinning a cohort
 type specCoreFailingRegistry struct{}
 
-func (specCoreFailingRegistry) ListNodesWithFilters(workflow.Context, noderegistry.ListNodesWithFiltersArgs) (*noderegistry.ListNodesWithFiltersResult, error) {
-	return nil, fmt.Errorf("registry unavailable")
-}
-
 func (specCoreFailingRegistry) ListNodeIDs(workflow.Context, noderegistry.ListNodeIDsArgs) ([]noderegistry.HostnameNodeID, error) {
 	return nil, fmt.Errorf("registry unavailable")
 }

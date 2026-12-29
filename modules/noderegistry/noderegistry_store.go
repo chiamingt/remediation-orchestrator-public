@@ -811,6 +811,8 @@ type listNodesWithPaginationArgs struct {
 	SyncStatus SyncStatus
 	// Randomize determines whether to return nodes in random order instead of ordered by datacenter_node_id
 	Randomize bool
+	// SortByHostname orders nodes by hostname instead of datacenter_node_id. Randomize takes precedence.
+	SortByHostname bool
 }
 
 type listNodesWithPaginationResult struct {
@@ -982,8 +984,11 @@ func (nrs *NodeRegistryStore) listNodesWithPagination(ctx context.Context, args 
 
 	// Determine ordering clause
 	orderClause := "ORDER BY n.sync_status = 'current' DESC, n.datacenter_node_id"
-	if args.Randomize {
+	switch {
+	case args.Randomize:
 		orderClause = "ORDER BY RANDOM()"
+	case args.SortByHostname:
+		orderClause = "ORDER BY n.sync_status = 'current' DESC, n.hostname, n.datacenter_node_id"
 	}
 
 	query := fmt.Sprintf(`

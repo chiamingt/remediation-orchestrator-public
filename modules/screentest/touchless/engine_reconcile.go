@@ -81,10 +81,9 @@ func (m *Module) reconcilePlacement(
 	// an empty plan has nothing to run, so action_failed — raised only when
 	// a run fails — has nothing to raise either
 	if !tick.dryRun && len(actions) > 0 {
-		// reconcile never launches, so a fresh, inert pacing is fine here. An
-		// effect failure comes back as result data, not a Go error: erroring
+		// an effect failure comes back as result data, not a Go error: erroring
 		// here would drop the conditions this pass still owes the flush
-		report, runErr := tick.exec.run(ctx, tick.scope, tick.pipelineRunID, actions, &launchPacing{})
+		report, runErr := tick.exec.run(ctx, tick.scope, tick.pipelineRunID, actions)
 		failed := failedActionFrom(actions, report, runErr)
 		if failed != nil {
 			result.Errors = append(result.Errors, fmt.Sprintf("reconcile %s placement: %v", phase.Name, runErr))

@@ -98,16 +98,50 @@ Look up one node in the caller’s tenant.
 |----------------------|--------|--------------------------------|---------|
 | `hostname`           | string | Hostname to look up.           | —       |
 | `datacenter_node_id` | string | Datacenter node ID to look up. | —       |
+| `system_name`        | string | System that assigned the ID.   | —       |
+| `system_node_id`     | string | Node ID in that system.        | —       |
 
-Supply exactly one identifier, for example `{"hostname":"worker-17"}` or `{"datacenter_node_id":"serial-17"}`.
+Supply one selector per request. Use `{"hostname":"worker-17"}`, `{"datacenter_node_id":"serial-17"}`, or a system name and node ID together.
+
+```json
+{"system_name":"inventory","system_node_id":"machine-17"}
+```
 
 ### Response
 
 The registry returns the latest matching record, including system identifiers and sync status.
 
+Lookup by system identifier checks only the latest ID recorded for each node in that system, regardless of sync status. If no node matches, the tool returns a not-found error. If several nodes match, the error lists up to 10 datacenter node IDs so you can retry with a single `datacenter_node_id`. When more than 10 nodes match, the error also gives the total count.
+
 - **Node fields:** `tenant_uuid`, `datacenter_node_id`, `hostname`, `ip`, `tags`, `categories`, `version` and `updated_at`.
 - **identifiers:** The ID of the node in each system, keyed by system name. Each identifier has `datacenter_node_id`, `system_name`, `system_node_id`, `updated_at` and `version`.
 - **sync:** `status` is `current`, `stale` or `unknown`. `last_synced_at` and `synced_by` are present only when they have a value.
+
+## Tool: `node_registry_list`
+
+List the nodes in the node registry of the caller’s tenant, sorted by `hostname`. When `sync_status` is `any`, the result has the current nodes first, sorted by `hostname`, and then the `stale` and `unknown` nodes, sorted by `hostname`. The tool reads the same data as `GET /api/v1/noderegistry/nodes`, with the same parameters, limits and errors.
+
+### Request (MCP arguments)
+
+| Parameter            | Type     | Description                                                                 | Default   |
+|----------------------|----------|-----------------------------------------------------------------------------|-----------|
+| `hostname`           | string[] | Hostnames to include (exact match).                                         | —         |
+| `datacenter_node_id` | string[] | Datacenter node IDs to include (exact match).                               | —         |
+| `system_name`        | string   | System of the `system_node_id` values, for example `slurm`.                 | —         |
+| `system_node_id`     | string[] | Node IDs in that system (exact match). Supply it with `system_name`.        | —         |
+| `tags`               | string[] | A node matches when it has all of these tags.                               | —         |
+| `categories`         | string[] | A node matches when it has one or more of these categories.                 | —         |
+| `sync_status`        | string   | `current`, `stale`, `unknown` or `any`.                                     | `current` |
+| `page`               | integer  | Page number, from 1 to 10000.                                               | 1         |
+| `page_size`          | integer  | Number of nodes on one page, from 1 to 200.                                 | 100       |
+
+The tool sends a list parameter to the route as one comma-separated value. A list item cannot contain a comma.
+
+### Response
+
+One page: `data`, `total_count`, `page`, `page_size` and `has_more`. Each item in `data` is one node registry record: the node fields, `identifiers` and `sync`. When `has_more` is `true`, increase `page` by 1 to get the next page.
+
+`stale` nodes are nodes that the most recent registry sync did not report. The registry keeps them. The registry has only the nodes that the registry sync of the tenant reports, so it can have fewer nodes than Slurm. An empty result with no filter can show that the registry sync did not run on the tenant.
 
 ## Tool: `node_history`
 

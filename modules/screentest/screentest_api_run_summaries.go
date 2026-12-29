@@ -14,6 +14,7 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/httpresponse"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/queryparam"
 )
 
 // runSummaryResponse is one per-run summary of an orchestration. ResultPath is
@@ -74,12 +75,12 @@ func (m *Module) RunSummaries(ctx context.Context, workflowID string, query url.
 		return RunSummariesPage{}, badRequest(err)
 	}
 
-	page, err := parsePositiveIntParam(query, "page", 1, results.MaxPage)
+	page, err := queryparam.PositiveInt(query, "page", 1, results.MaxPage)
 	if err != nil {
 		return RunSummariesPage{}, badRequest(err)
 	}
 
-	pageSize, err := parsePositiveIntParam(query, "page_size", apiScreenTestDefaultPageSize, results.MaxPageSize)
+	pageSize, err := queryparam.PositiveInt(query, "page_size", apiScreenTestDefaultPageSize, results.MaxPageSize)
 	if err != nil {
 		return RunSummariesPage{}, badRequest(err)
 	}

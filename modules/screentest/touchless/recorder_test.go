@@ -13,9 +13,6 @@ import (
 	"strings"
 	"testing"
 
-	"go.temporal.io/sdk/testsuite"
-	"go.temporal.io/sdk/workflow"
-
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
 )
 
@@ -325,47 +322,5 @@ func TestRecordTransitionsNamesTheRecordThatDidNotLand(t *testing.T) {
 	err := newPipelineRecorder(fake, pipelineBindings{}).RecordTransitions(nil, 1, records)
 	if err == nil || !strings.Contains(err.Error(), string(pipeline.NodeTransitionPhasePassed)) {
 		t.Errorf("err = %v, want it to name the PHASE_PASSED record", err)
-	}
-}
-
-// a tick recorded before the batched write replays one per-record call per
-// chunk, and an unbound role refuses only after the records before it landed
-func TestRecordTransitionsDefaultVersionWritesEachRecord(t *testing.T) {
-	t.Parallel()
-	fake := &fakeScreentest{}
-	nodes := make([]NodeRef, recordChunkSize+1)
-	for i := range nodes {
-		nodes[i] = NodeRef{DatacenterNodeID: "d", Hostname: fmt.Sprintf("n%04d", i)}
-	}
-	first := newRecordAction(pipeline.PhaseSNST, nodes,
-		pipeline.NodeTransitionPhasePassed, pipeline.PhaseStatusPassed, pipeline.ReasonCodeNone, "passed")
-	second := newRecordAction(pipeline.PhaseSNST, []NodeRef{{DatacenterNodeID: "d", Hostname: "m1"}},
-		pipeline.NodeTransitionPhasePassed, pipeline.PhaseStatusPassed, pipeline.ReasonCodeNone, "passed")
-	unbound := newRecordAction(pipeline.PhaseSNST, []NodeRef{{DatacenterNodeID: "d", Hostname: "u1"}},
-		pipeline.NodeTransitionRoutedToUnhealthy, pipeline.PhaseStatusFailed, pipeline.ReasonCodeNone, "routed to rma")
-	unbound.ToRole = "rma"
-
-	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-	env.OnGetVersion(batchedTransitionRecordsChangeID, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
-	var recordErr error
-	env.ExecuteWorkflow(func(ctx workflow.Context) error {
-		recordErr = newPipelineRecorder(fake, pipelineBindings{}).RecordTransitions(ctx, 1, []PlannedAction{first, second, unbound})
-		return nil
-	})
-	if err := env.GetWorkflowError(); err != nil {
-		t.Fatal(err)
-	}
-	if recordErr == nil || !strings.Contains(recordErr.Error(), "unbound role") {
-		t.Errorf("err = %v, want the unbound role refused", recordErr)
-	}
-	if fake.writes != 0 || fake.perRecordWrites != 3 {
-		t.Fatalf("batched calls = %d, per-record calls = %d, want 0 and 3", fake.writes, fake.perRecordWrites)
-	}
-	var sizes []int
-	for _, call := range fake.calls {
-		sizes = append(sizes, len(call.Nodes))
-	}
-	if !slices.Equal(sizes, []int{recordChunkSize, 1, 1}) {
-		t.Errorf("nodes per call = %v, want the first record chunked then the second alone", sizes)
 	}
 }

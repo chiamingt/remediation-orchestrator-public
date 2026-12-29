@@ -20,8 +20,6 @@ import (
 // touchlessEngineIdentity attributes the engine's own resets
 const touchlessEngineIdentity = "touchless-engine"
 
-const dispatchWorkflowNamingChangeID = "touchless_dispatch_workflow_naming"
-
 // screentestLauncher implements ScreenTestCapability over the screentest module
 type screentestLauncher struct {
 	screentest screentestModule
@@ -98,58 +96,6 @@ func (l *screentestLauncher) GetOrCreatePipelineRun(ctx workflow.Context, scope 
 	return l.screentest.GetOrCreatePipelineRun(ctx, scope.Scope())
 }
 
-// Launch dispatches with the plan's launch floor: a gate verdict below it
-// is refused whole, naming the blocked nodes, and resolves on a later tick;
-// at or above it, the gate's accepted set launches and the outcome names it
-func (l *screentestLauncher) Launch(ctx workflow.Context, scope pipeline.ResolvedScope, req LaunchRequest) (*LaunchOutcome, error) {
-	if err := validateLaunchRequest(req); err != nil {
-		return nil, err
-	}
-	var launchArgsFor pipeline.LaunchArgsFor
-	var workflowIDPipelineName string
-	phaseName := recordedPhaseName(req.Phase, req.suite())
-	if len(req.Invocations) > 0 {
-		l.dispatchLaunchSequence++
-		launchSequence := l.dispatchLaunchSequence
-		if workflow.GetVersion(ctx, dispatchWorkflowNamingChangeID, workflow.DefaultVersion, 1) != workflow.DefaultVersion {
-			workflowIDPipelineName = scope.Scope().EntrypointName
-		}
-		launchArgsFor = func(launchable []string) (map[string]any, error) {
-			return dispatchLaunchArgs(ctx, req, launchable, launchSequence)
-		}
-	}
-	resolved, ok := l.resolved[testIdentity{scriptName: req.TestScriptName, workflowName: req.TestWorkflowName}]
-	if !ok {
-		return nil, fmt.Errorf("launch of %s/%s for phase %s was never resolved this tick; refusing a producer bug", req.TestScriptName, req.TestWorkflowName, req.Phase)
-	}
-	hostnames := hostnamesOf(req.Nodes)
-	// a replay must see the parallelism the original run dispatched with, not the worker's current config
-	var maxParallel int
-	encoded := workflow.SideEffect(ctx, func(ctx workflow.Context) interface{} {
-		return l.maxParallel
-	})
-	if err := encoded.Get(&maxParallel); err != nil {
-		return nil, fmt.Errorf("read launch parallelism for %s/%s: %w", req.TestScriptName, req.TestWorkflowName, err)
-	}
-	launched, workflowID, launchable, err := l.screentest.LaunchScreenTest(ctx, ScreenTestLaunchArgs{
-		ScreenTestLaunchOptions: pipeline.ScreenTestLaunchOptions{
-			Hostnames: hostnames, Tags: l.runTags(scope, req),
-			MaxParallelTests: maxParallel, LaunchArgsFor: launchArgsFor,
-			MinLaunchable: req.MinLaunchable, PhaseName: phaseName,
-			WorkflowIDPipelineName: workflowIDPipelineName,
-		},
-		Test: resolved,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("launch %s/%s on %d nodes: %w", req.TestScriptName, req.TestWorkflowName, len(hostnames), err)
-	}
-	if !launched {
-		outcome := refusedOutcome(hostnames, launchable)
-		return &outcome, nil
-	}
-	return &LaunchOutcome{WorkflowID: workflowID, Launched: launchable}, nil
-}
-
 // refusedOutcome names the requested nodes the gate left out of accepted
 func refusedOutcome(hostnames, accepted []string) LaunchOutcome {
 	acceptedSet := make(map[string]bool, len(accepted))
@@ -176,7 +122,7 @@ func refusedOutcome(hostnames, accepted []string) LaunchOutcome {
 // LaunchAll sends the launches as one batch call. A request this wrapper
 // refuses is answered with its error and never sent. Every run's workflow ID
 // names the pipeline, so two pipelines launching one test stay apart
-func (l *screentestLauncher) LaunchAll(ctx workflow.Context, scope pipeline.ResolvedScope, reqs []LaunchRequest, staggerSeconds int, startedEarlier bool) []LaunchAnswer {
+func (l *screentestLauncher) LaunchAll(ctx workflow.Context, scope pipeline.ResolvedScope, reqs []LaunchRequest, staggerSeconds int) []LaunchAnswer {
 	answers := make([]LaunchAnswer, len(reqs))
 	// a replay must see the parallelism the original run dispatched with, not the worker's current config
 	var maxParallel int
@@ -188,7 +134,7 @@ func (l *screentestLauncher) LaunchAll(ctx workflow.Context, scope pipeline.Reso
 		}
 		return answers
 	}
-	call := pipeline.LaunchScreenTestsCall{StaggerSeconds: staggerSeconds, StartedEarlier: startedEarlier, DispatchSender: dispatchSenderTouchless}
+	call := pipeline.LaunchScreenTestsCall{StaggerSeconds: staggerSeconds, DispatchSender: dispatchSenderTouchless}
 	var sent []int
 	for i, req := range reqs {
 		if err := validateLaunchRequest(req); err != nil {

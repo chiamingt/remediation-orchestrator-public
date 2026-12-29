@@ -4,9 +4,7 @@
 package scriptserver
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -41,75 +39,61 @@ func (s *cancelNestedScriptStore) GetLatestVersionOfScript(ctx context.Context, 
 }
 
 func TestScriptUploadsPreserveTenantContext(t *testing.T) {
-	for _, batch := range []bool{false, true} {
-		for _, conflict := range []string{"default", "other"} {
-			name := "single/" + conflict
-			if batch {
-				name = "batch/" + conflict
+	for _, conflict := range []string{"default", "other"} {
+		t.Run(conflict, func(t *testing.T) {
+			ctx, db, rt, verification := setupScriptSourceContextTest(t)
+			conflictTenant := tenant.DefaultTenantUUID
+			if conflict == "other" {
+				conflictTenant = uuid.New()
+				insertScriptSourceTestTenant(t, db, conflictTenant)
 			}
-			t.Run(name, func(t *testing.T) {
-				ctx, db, rt, verification := setupScriptSourceContextTest(t)
-				conflictTenant := tenant.DefaultTenantUUID
-				if conflict == "other" {
-					conflictTenant = uuid.New()
-					insertScriptSourceTestTenant(t, db, conflictTenant)
-				}
-				conflictCtx := tenantcontext.WithTenantUUIDInContext(t.Context(), conflictTenant.String())
-				if _, err := db.WriteScriptsAtomically(conflictCtx, []store.ScriptWrite{
-					{ScriptName: "repair.star", ScriptContents: "unrelated_value = True\n"},
-				}, store.DefaultUser); err != nil {
-					t.Fatal(err)
-				}
+			conflictCtx := tenantcontext.WithTenantUUIDInContext(t.Context(), conflictTenant.String())
+			if _, err := db.WriteScriptsAtomically(conflictCtx, []store.ScriptWrite{
+				{ScriptName: "repair.star", ScriptContents: "unrelated_value = True\n"},
+			}, store.DefaultUser); err != nil {
+				t.Fatal(err)
+			}
 
-				recorder := httptest.NewRecorder()
-				newScriptSourceContextMux(t, db, rt).ServeHTTP(recorder, scriptSourceUploadRequest(t, ctx, batch))
-				if recorder.Code != http.StatusOK {
-					t.Fatalf("status = %d, want %d: %s", recorder.Code, http.StatusOK, recorder.Body.String())
-				}
-				root, err := db.GetLatestVersionOfScript(ctx, "root.star")
-				if err != nil {
-					t.Fatal(err)
-				}
-				edges, err := db.GetScriptDependencies(ctx, root.ID)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if len(edges) != 1 || edges[0].Name != "verification.star" || edges[0].DependencyScriptID != verification.ID {
-					t.Fatalf("saved dependencies = %+v, want verification.star pinned to %s", edges, verification.ID)
-				}
-				session, err := scriptrt.LoadScriptWithPinnedDependencies(ctx, rt, db, root)
-				if err != nil {
-					t.Fatal(err)
-				}
-				result, err := session.GetGlobal("result")
-				if err != nil || result == nil || result.String() != `"tenant-result"` {
-					t.Fatalf("saved script result = %v, %v; want tenant-result", result, err)
-				}
-			})
-		}
+			recorder := httptest.NewRecorder()
+			newScriptSourceContextMux(t, db, rt).ServeHTTP(recorder, scriptSourceUploadRequest(ctx))
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("status = %d, want %d: %s", recorder.Code, http.StatusOK, recorder.Body.String())
+			}
+			root, err := db.GetLatestVersionOfScript(ctx, "root.star")
+			if err != nil {
+				t.Fatal(err)
+			}
+			edges, err := db.GetScriptDependencies(ctx, root.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(edges) != 1 || edges[0].Name != "verification.star" || edges[0].DependencyScriptID != verification.ID {
+				t.Fatalf("saved dependencies = %+v, want verification.star pinned to %s", edges, verification.ID)
+			}
+			session, err := scriptrt.LoadScriptWithPinnedDependencies(ctx, rt, db, root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := session.GetGlobal("result")
+			if err != nil || result == nil || result.String() != `"tenant-result"` {
+				t.Fatalf("saved script result = %v, %v; want tenant-result", result, err)
+			}
+		})
 	}
 }
 
 func TestScriptUploadsStopOnCanceledDependencyLookup(t *testing.T) {
-	for _, batch := range []bool{false, true} {
-		name := "single"
-		if batch {
-			name = "batch"
-		}
-		t.Run(name, func(t *testing.T) {
-			ctx, db, rt, _ := setupScriptSourceContextTest(t)
-			requestCtx, cancel := context.WithCancel(ctx)
-			defer cancel()
-			scriptStore := &cancelNestedScriptStore{Store: db, cancel: cancel}
-			recorder := httptest.NewRecorder()
-			newScriptSourceContextMux(t, scriptStore, rt).ServeHTTP(recorder, scriptSourceUploadRequest(t, requestCtx, batch))
-			if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), context.Canceled.Error()) {
-				t.Fatalf("status = %d, body = %q; want canceled validation with status %d", recorder.Code, recorder.Body.String(), http.StatusBadRequest)
-			}
-			if _, err := db.GetLatestVersionOfScript(ctx, "root.star"); !errors.Is(err, store.ErrRowNotFound) {
-				t.Fatalf("saved root lookup error = %v, want ErrRowNotFound", err)
-			}
-		})
+	ctx, db, rt, _ := setupScriptSourceContextTest(t)
+	requestCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	scriptStore := &cancelNestedScriptStore{Store: db, cancel: cancel}
+	recorder := httptest.NewRecorder()
+	newScriptSourceContextMux(t, scriptStore, rt).ServeHTTP(recorder, scriptSourceUploadRequest(requestCtx))
+	if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), context.Canceled.Error()) {
+		t.Fatalf("status = %d, body = %q; want canceled validation with status %d", recorder.Code, recorder.Body.String(), http.StatusBadRequest)
+	}
+	if _, err := db.GetLatestVersionOfScript(ctx, "root.star"); !errors.Is(err, store.ErrRowNotFound) {
+		t.Fatalf("saved root lookup error = %v, want ErrRowNotFound", err)
 	}
 }
 
@@ -162,19 +146,7 @@ func newScriptSourceContextMux(t *testing.T, scriptStore store.Store, rt *script
 	return testScriptServerMux(server)
 }
 
-func scriptSourceUploadRequest(t *testing.T, ctx context.Context, batch bool) *http.Request {
-	t.Helper()
+func scriptSourceUploadRequest(ctx context.Context) *http.Request {
 	const contents = "load(\"verification.star\", \"verify\")\nresult = verify()\n"
-	if !batch {
-		return httptest.NewRequest(http.MethodPost, "/api/v1/script/root.star", strings.NewReader(contents)).WithContext(ctx)
-	}
-	body, err := json.Marshal(AddNewScriptsBatchRequest{Scripts: []AddNewScriptsBatchScript{
-		{Name: "root.star", Content: contents},
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/script/batch", bytes.NewReader(body)).WithContext(ctx)
-	req.Header.Set("Content-Type", "application/json")
-	return req
+	return httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/script/root.star", strings.NewReader(contents))
 }

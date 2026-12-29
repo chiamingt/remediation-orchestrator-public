@@ -42,6 +42,7 @@ Modules and named families inherit the Experimental project default unless they 
 | `kubernetes` | Experimental |
 | `kv` | Experimental |
 | `lakehouse` | Experimental |
+| `launchlayer` | Experimental |
 | `llm` | Experimental |
 | `llm<name> (named family)` | Experimental |
 | `logging` | Experimental |

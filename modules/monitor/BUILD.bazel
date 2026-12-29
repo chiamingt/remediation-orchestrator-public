@@ -44,7 +44,6 @@ go_library(
 
 go_test(
     name = "monitor_test",
-    timeout = "short",
     srcs = [
         "helpers_test.go",
         "monitor_test.go",

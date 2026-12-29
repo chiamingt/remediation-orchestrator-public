@@ -20,30 +20,6 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/sharedresultstore"
 )
 
-// launchInWorkflow runs Launch inside a real workflow context: it reads its
-// parallelism through a SideEffect, which panics outside one
-func launchInWorkflow(t *testing.T, l *screentestLauncher, req LaunchRequest) (*LaunchOutcome, error) {
-	t.Helper()
-	var outcome *LaunchOutcome
-	var launchErr error
-	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-	testWf := func(ctx workflow.Context) error {
-		// a dispatch launch mints its contract ids from the run id
-		workflow.GetInfo(ctx).WorkflowExecution.RunID = dispatchTestRunID
-		if err := l.ResolveTest(ctx, req.Phase, req.suite()); err != nil {
-			return err
-		}
-		outcome, launchErr = l.Launch(ctx, liveScope(t), req)
-		return nil
-	}
-	env.RegisterWorkflow(testWf)
-	env.ExecuteWorkflow(testWf)
-	if err := env.GetWorkflowError(); err != nil {
-		t.Fatalf("test workflow: %v", err)
-	}
-	return outcome, launchErr
-}
-
 func launchRequest() LaunchRequest {
 	return LaunchRequest{
 		Nodes: []NodeRef{
@@ -58,130 +34,15 @@ func launchRequest() LaunchRequest {
 	}
 }
 
-func TestLauncherStampsTags(t *testing.T) {
-	fake := &fakeScreentest{}
-	launcher := newScreentestLauncher(fake, validBindings())
-
-	outcome, err := launchInWorkflow(t, launcher, launchRequest())
-	if err != nil {
-		t.Fatalf("Launch: %v", err)
-	}
-	if outcome.IsRefused || outcome.WorkflowID == "" {
-		t.Errorf("outcome = %+v, want a started run", outcome)
-	}
-	if len(fake.started) != 1 {
-		t.Fatalf("started = %d launches, want 1", len(fake.started))
-	}
-	started := fake.started[0]
-	if started.LaunchArgs != nil {
-		t.Errorf("legacy launch arguments = %v, want nil", started.LaunchArgs)
-	}
-	if started.PhaseName != "" {
-		t.Errorf("legacy phase override = %q, want none", started.PhaseName)
-	}
-	if started.WorkflowIDPipelineName != "" {
-		t.Errorf("non-dispatch workflow ID pipeline = %q, want unchanged naming", started.WorkflowIDPipelineName)
-	}
-	if started.Script != "screen_test" || started.Workflow != "snst" {
-		t.Errorf("dispatched %s/%s, want screen_test/snst", started.Script, started.Workflow)
-	}
-	if !slices.Equal(started.Hostnames, []string{"n1", "n2"}) {
-		t.Errorf("hostnames = %v, want the planned set verbatim", started.Hostnames)
-	}
-	// the engine states its parallelism instead of deferring to the
-	// module's interactive-sized default
-	if started.MaxParallel != defaultMaxParallelTests {
-		t.Errorf("max parallel = %d, want the default cap %d", started.MaxParallel, defaultMaxParallelTests)
-	}
-	// the pipeline's identity, then the plan-stated tags verbatim
-	want := []string{liveScope(t).RunSelectionTag(), string(pipeline.PhaseSNST), "d001", "tick-tag"}
-	if !slices.Equal(started.Tags, want) {
-		t.Errorf("tags = %v, want %v", started.Tags, want)
-	}
-}
-
-func TestLauncherPassesConfiguredParallelism(t *testing.T) {
-	fake := &fakeScreentest{}
-	cfg := validBindings()
-	cfg.maxParallelTests = 32
-	if _, err := launchInWorkflow(t, newScreentestLauncher(fake, cfg), launchRequest()); err != nil {
-		t.Fatalf("Launch: %v", err)
-	}
-	if len(fake.started) != 1 || fake.started[0].MaxParallel != 32 {
-		t.Errorf("started = %+v, want the configured parallelism relayed", fake.started)
-	}
-}
-
-// a floor below the cohort lets the gate's subset launch, and the outcome
-// names exactly who started so receipts follow the truth
-func TestLauncherFloorBelowCohortLaunchesTheSubset(t *testing.T) {
-	fake := &fakeScreentest{launchable: []string{"n1"}}
-	req := launchRequest()
-	req.MinLaunchable = 1
-	outcome, err := launchInWorkflow(t, newScreentestLauncher(fake, validBindings()), req)
-	if err != nil || outcome.IsRefused || outcome.WorkflowID == "" {
-		t.Fatalf("available-mode subset launch = (%+v, %v), want a started run", outcome, err)
-	}
-	if len(outcome.Launched) != 1 || outcome.Launched[0] != "n1" {
-		t.Errorf("launched = %v, want the gate's subset reported", outcome.Launched)
-	}
-	if len(fake.started) != 1 || len(fake.started[0].Hostnames) != 1 || fake.started[0].Hostnames[0] != "n1" {
-		t.Errorf("started = %+v, want the gate's subset only", fake.started)
-	}
-}
-
-// a request the gate only partially accepts is refused whole: launching a
-// subset would re-plan the action, and the lock race resolves next tick. The
-// refusal is a verdict, not an error
-func TestLauncherRefusesPartialCanLaunch(t *testing.T) {
-	fake := &fakeScreentest{launchable: []string{"n1"}}
-	launcher := newScreentestLauncher(fake, validBindings())
-
-	outcome, err := launchInWorkflow(t, launcher, launchRequest())
-	if err != nil {
-		t.Fatalf("a refusal must be a verdict, not an error: %v", err)
-	}
-	if !outcome.IsRefused || !strings.Contains(outcome.Reason, "n2") {
-		t.Errorf("outcome = %+v, want a refusal naming the blocked node", outcome)
-	}
-	if len(fake.started) != 0 {
-		t.Errorf("a launch was started despite the refusal: %+v", fake.started)
-	}
-}
-
-func TestLauncherFailsClosedOnProducerBugs(t *testing.T) {
-	cases := []struct {
-		name   string
-		mutate func(*LaunchRequest)
-	}{
-		{name: "no nodes", mutate: func(r *LaunchRequest) { r.Nodes = nil }},
-		{name: "no test identity", mutate: func(r *LaunchRequest) { r.TestScriptName = "" }},
-		{name: "no phase", mutate: func(r *LaunchRequest) { r.Phase = "" }},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			fake := &fakeScreentest{}
-			req := launchRequest()
-			tc.mutate(&req)
-			if _, err := launchInWorkflow(t, newScreentestLauncher(fake, validBindings()), req); err == nil {
-				t.Error("a malformed launch request was dispatched")
-			}
-			if len(fake.started) != 0 {
-				t.Errorf("a launch was started despite the malformed request: %+v", fake.started)
-			}
-		})
-	}
-}
-
-// fakeCluster's Launch shares the real launcher's producer-bug check rather
+// fakeCluster's launch shares the real launcher's producer-bug check rather
 // than restating it, so a malformed request is refused identically whether
 // a test drives it through screentestLauncher or the world fake
 func TestFakeClusterLaunchSharesProducerBugCheck(t *testing.T) {
 	cluster := newFakeCluster()
 	req := launchRequest()
 	req.Nodes = nil
-	if _, err := cluster.Launch(nil, liveScope(t), req); err == nil {
-		t.Error("fakeCluster.Launch dispatched a request with no nodes")
+	if _, err := cluster.launch(req); err == nil {
+		t.Error("fakeCluster.launch dispatched a request with no nodes")
 	}
 }
 
@@ -189,13 +50,6 @@ func TestLauncherPropagatesPipelineRunErrors(t *testing.T) {
 	fake := &fakeScreentest{pipelineRunErr: errBoom}
 	if _, err := newScreentestLauncher(fake, validBindings()).GetOrCreatePipelineRun(nil, liveScope(t)); err == nil {
 		t.Error("a pipeline-run mint failure was swallowed")
-	}
-}
-
-func TestLauncherPropagatesLaunchErrors(t *testing.T) {
-	fake := &fakeScreentest{launchErr: errBoom}
-	if _, err := launchInWorkflow(t, newScreentestLauncher(fake, validBindings()), launchRequest()); err == nil {
-		t.Error("a launch flow error was swallowed")
 	}
 }
 
@@ -215,11 +69,6 @@ func TestLauncherResolvesEachTestOncePerTick(t *testing.T) {
 				return err
 			}
 		}
-		for range 3 {
-			if _, err := launcher.Launch(ctx, liveScope(t), launchRequest()); err != nil {
-				return err
-			}
-		}
 		return nil
 	}
 	env.RegisterWorkflow(testWf)
@@ -229,36 +78,6 @@ func TestLauncherResolvesEachTestOncePerTick(t *testing.T) {
 	}
 	if want := []string{"screen_test/snst", "screen_test/mnst"}; !slices.Equal(fake.resolves, want) {
 		t.Errorf("lookups = %v, want each test once: %v", fake.resolves, want)
-	}
-	if len(fake.started) != 3 {
-		t.Fatalf("started = %d launches, want 3", len(fake.started))
-	}
-	for _, started := range fake.started {
-		if started.Resolved != (fakeResolved{scriptName: "screen_test", workflowName: "snst"}) {
-			t.Errorf("launch carried %v, want the handle resolved for screen_test/snst", started.Resolved)
-		}
-	}
-}
-
-func TestLauncherRefusesUnresolvedTest(t *testing.T) {
-	fake := &fakeScreentest{}
-	launcher := newScreentestLauncher(fake, validBindings())
-	var launchErr error
-	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-	testWf := func(ctx workflow.Context) error {
-		_, launchErr = launcher.Launch(ctx, liveScope(t), launchRequest())
-		return nil
-	}
-	env.RegisterWorkflow(testWf)
-	env.ExecuteWorkflow(testWf)
-	if err := env.GetWorkflowError(); err != nil {
-		t.Fatalf("test workflow: %v", err)
-	}
-	if launchErr == nil || !strings.Contains(launchErr.Error(), "never resolved") {
-		t.Errorf("Launch error = %v, want the unresolved-test refusal", launchErr)
-	}
-	if len(fake.resolves) != 0 || len(fake.started) != 0 {
-		t.Errorf("lookups %v, launches %+v; want neither", fake.resolves, fake.started)
 	}
 }
 
@@ -338,9 +157,6 @@ func TestLauncherValidatesDispatchContractBindingBeforeLaunch(t *testing.T) {
 			if resolveErr == nil || !strings.Contains(resolveErr.Error(), tc.wantErrorSubstring) {
 				t.Errorf("ResolveTest error = %v, want %q", resolveErr, tc.wantErrorSubstring)
 			}
-			if len(fake.started) != 0 {
-				t.Errorf("started = %+v, want validation before launch", fake.started)
-			}
 		})
 	}
 }
@@ -413,7 +229,7 @@ func launchAllInWorkflow(t *testing.T, l *screentestLauncher, batches ...[]Launc
 					return err
 				}
 			}
-			answers = append(answers, l.LaunchAll(ctx, liveScope(t), reqs, 5, false))
+			answers = append(answers, l.LaunchAll(ctx, liveScope(t), reqs, 5))
 		}
 		return nil
 	}
@@ -426,7 +242,7 @@ func launchAllInWorkflow(t *testing.T, l *screentestLauncher, batches ...[]Launc
 }
 
 // every writer of a run's recorded phase name and every reader of it answer
-// through recordedPhaseName: both launch paths, the evidence reads and the
+// through recordedPhaseName: the launch call, the evidence reads and the
 // reset key agree, for a dispatch suite and for a plain suite
 func TestRecordedPhaseNameWritersMatchReaders(t *testing.T) {
 	t.Parallel()
@@ -444,13 +260,6 @@ func TestRecordedPhaseNameWritersMatchReaders(t *testing.T) {
 			t.Parallel()
 			if got := recordedPhaseName(tc.req.Phase, tc.req.suite()); got != tc.want {
 				t.Fatalf("recordedPhaseName = %q, want %q", got, tc.want)
-			}
-			serial := tc.fake()
-			if _, err := launchInWorkflow(t, newScreentestLauncher(serial, validBindings()), tc.req); err != nil {
-				t.Fatalf("Launch: %v", err)
-			}
-			if len(serial.started) != 1 || serial.started[0].PhaseName != tc.want {
-				t.Errorf("serial launches = %+v, want phase name %q", serial.started, tc.want)
 			}
 			batch := tc.fake()
 			launchAllInWorkflow(t, newScreentestLauncher(batch, validBindings()), []LaunchRequest{tc.req})
@@ -534,7 +343,7 @@ func TestLauncherLaunchAllBuildsTheBatchCall(t *testing.T) {
 				t.Errorf("request = %+v, want its phase, group and the pipeline's registry name", req)
 			}
 			if req.MaxParallelTests != defaultMaxParallelTests || !slices.Equal(req.Tags, []string{liveScope(t).RunSelectionTag(), string(pipeline.PhaseSNST), "d001", "tick-tag"}) {
-				t.Errorf("request = %+v, want the parallelism and tags the serial launch carries", req)
+				t.Errorf("request = %+v, want the configured parallelism and the pipeline's tags", req)
 			}
 			// the run records its phase's name, which also joins the request to its invocations
 			if req.Dispatch == nil || req.PhaseName != string(req.Phase) || len(call.DispatchInvocations[req.Dispatch.InvocationsKey]) == 0 ||
@@ -640,5 +449,40 @@ func TestLauncherLaunchAllAnswersARefusedRequestWithoutSendingIt(t *testing.T) {
 	}
 	if len(fake.batchCalls) != 1 || len(fake.batchCalls[0].Requests) != 1 {
 		t.Errorf("batch calls = %+v, want only the valid request sent", fake.batchCalls)
+	}
+}
+
+// a request for a test this tick never resolved is refused unsent, and a
+// resolved request in the same call still launches
+func TestLauncherLaunchAllRefusesAnUnresolvedTestWithoutSendingIt(t *testing.T) {
+	t.Parallel()
+	fake := &fakeScreentest{}
+	launcher := newScreentestLauncher(fake, validBindings())
+	resolved := launchRequest()
+	unresolved := launchRequest()
+	unresolved.TestWorkflowName = "mnst"
+	var answers []LaunchAnswer
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	testWf := func(ctx workflow.Context) error {
+		if err := launcher.ResolveTest(ctx, resolved.Phase, resolved.suite()); err != nil {
+			return err
+		}
+		answers = launcher.LaunchAll(ctx, liveScope(t), []LaunchRequest{unresolved, resolved}, 5)
+		return nil
+	}
+	env.RegisterWorkflow(testWf)
+	env.ExecuteWorkflow(testWf)
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatalf("test workflow: %v", err)
+	}
+
+	if len(answers) != 2 || answers[0].Err == nil || !strings.Contains(answers[0].Err.Error(), "never resolved") {
+		t.Fatalf("answers = %+v, want the unresolved request refused as never resolved", answers)
+	}
+	if answers[1].Err != nil || len(answers[1].Outcome.Launched) != 2 {
+		t.Errorf("answer = %+v, want the resolved request launched", answers[1])
+	}
+	if len(fake.batchCalls) != 1 || len(fake.batchCalls[0].Requests) != 1 || fake.batchCalls[0].Requests[0].WorkflowName != "snst" {
+		t.Errorf("batch calls = %+v, want only the resolved request sent", fake.batchCalls)
 	}
 }

@@ -157,6 +157,7 @@ def main():
     parser.add_argument("--helm", required=True, type=Path)
     parser.add_argument("--yq", required=True, type=Path)
     parser.add_argument("--chart-root", required=True)
+    parser.add_argument("--chart-name")
     parser.add_argument("--archive", required=True, type=Path)
     parser.add_argument("--metadata", required=True, type=Path)
     parser.add_argument("--version")
@@ -187,6 +188,12 @@ def main():
             "SOURCE_DATE_EPOCH": "0",
         }
         yq = str(args.yq.resolve())
+        if args.chart_name:
+            # Rename the staged package before Helm derives its archive root and
+            # before the OCI writer creates the config, descriptors and provenance.
+            if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?", args.chart_name):
+                fail("invalid packaged chart name")
+            run([yq, "eval", "--inplace", f'.name = "{args.chart_name}"', str(chart / "Chart.yaml")], env)
         version = args.version
         app_version = args.app_version
         status = args.stable_status.read_text() if args.stable_status else None

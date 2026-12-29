@@ -47,10 +47,6 @@ type TickContext struct {
 	// routed are the participants our own record last sent to breakfix, with
 	// the nodes routed away earlier this tick
 	routed []string
-	// repairingHoldsChange is the tick's one answer to the touchless_repairing_holds
-	// replay gate: false only on a tick recorded before it, which replays the old
-	// rule; deleted with the gate
-	repairingHoldsChange bool
 	// noLaunchPartnerChange is the tick's one answer to the
 	// touchless_no_launch_partner replay gate: false only on a tick recorded
 	// before it, which raises no partner notice; deleted with the gate
@@ -264,35 +260,17 @@ func (m *Module) beginTick(ctx workflow.Context, spec *pipelineSpec, scope pipel
 	if err = deps.complete(); err != nil {
 		return nil, err
 	}
-	if changeVersion(ctx, pipelineRegistrationChangeID) != workflow.DefaultVersion {
-		// views still select a cataloged pipeline's runs by its catalog tag,
-		// so a spec named otherwise would hide the pipeline's runs from its
-		// pages. Gated: ticks recorded before this version accepted any name
-		// and must replay the same
-		if spec.Name != scope.RunSelectionTag() {
-			return nil, fmt.Errorf("begin_tick: spec name %q differs from %q, the tag pipeline %s/%s's pages select its runs by; name the spec %q",
-				spec.Name, scope.RunSelectionTag(), scope.Scope().ScriptName, scope.Scope().EntrypointName, scope.RunSelectionTag())
+	// first of the tick's effects, so readers learn the pipeline even from a
+	// tick that fails later. A dry tick records nothing, this included
+	if !dryRun {
+		if err = deps.ScreenTest.RegisterPipeline(ctx, pipeline.RegisterPipelineArgs{
+			Scope:    scope.Scope(),
+			ScriptID: scope.ScriptID(),
+			Name:     spec.Name,
+			Spec:     spec.encoded,
+		}); err != nil {
+			return nil, fmt.Errorf("begin_tick: %w", err)
 		}
-		// first of the tick's effects, so readers learn the pipeline even from
-		// a tick that fails later. A dry tick records nothing, this included
-		if !dryRun {
-			if err = deps.ScreenTest.RegisterPipeline(ctx, pipeline.RegisterPipelineArgs{
-				Scope:    scope.Scope(),
-				ScriptID: scope.ScriptID(),
-				Name:     spec.Name,
-				Spec:     spec.encoded,
-			}); err != nil {
-				return nil, fmt.Errorf("begin_tick: %w", err)
-			}
-		}
-	} else if err = validatePhasesForScope(spec, scope); err != nil {
-		// a tick recorded before registration was held to the catalog's
-		// phases, so it must replay that refusal; a registered pipeline's
-		// spec names its own phases
-		//
-		// TODO: delete this branch with the version gate once no history
-		// recorded before it is retained
-		return nil, fmt.Errorf("begin_tick: %w", err)
 	}
 	// before any node work: a test the spec names but no script registers
 	// would otherwise surface only at launch, after discovery and gating
@@ -349,7 +327,6 @@ func (m *Module) beginTick(ctx workflow.Context, spec *pipelineSpec, scope pipel
 	}
 	tick.thresholdOverridesByPhase = overridesByPhase
 	tick.participation = map[string]runParticipant{}
-	tick.repairingHoldsChange = changeVersion(ctx, repairingHoldsChangeID) != workflow.DefaultVersion
 	tick.noLaunchPartnerChange = changeVersion(ctx, noLaunchPartnerChangeID) != workflow.DefaultVersion
 	for _, phase := range spec.Phases {
 		participants, readErr := tick.deps.Evidence.RunParticipants(ctx, tick.scope, phase.Name, phase.Suite)
@@ -390,28 +367,6 @@ func (m *Module) beginTick(ctx workflow.Context, spec *pipelineSpec, scope pipel
 		tick.log.failed = append(tick.log.failed, fmt.Sprintf("print tick header: %v", err))
 	}
 	return tick, nil
-}
-
-// validatePhasesForScope is the catalog check a tick recorded before
-// registration ran: it refused a spec phase the running scope's catalog entry
-// does not list, and a rack-level phase judged by another unit
-func validatePhasesForScope(spec *pipelineSpec, scope pipeline.ResolvedScope) error {
-	registered, err := pipeline.RegisteredPhases(scope.Scope())
-	if err != nil {
-		return err
-	}
-	for _, phase := range spec.Phases {
-		i := slices.IndexFunc(registered, func(r pipeline.RegisteredPhase) bool { return r.Name == phase.Name })
-		if i < 0 {
-			return fmt.Errorf("phase %q is not registered for pipeline scope %s/%s",
-				phase.Name, scope.Scope().ScriptName, scope.Scope().EntrypointName)
-		}
-		level := registered[i].ScopeLevel
-		if level == pipeline.ScopeLevelRack && phase.GroupingUnit != groupingUnitRack {
-			return fmt.Errorf("phase %q is registered at the %s level and must declare grouping.unit %s, got %s", phase.Name, level, groupingUnitRack, phase.GroupingUnit)
-		}
-	}
-	return nil
 }
 
 // stampRepairWindowStart fetches the same remediation read the on_return
@@ -584,12 +539,8 @@ func (m *Module) classifyMemo(ctx workflow.Context, tick *TickContext, hostnames
 }
 
 // lookupNodeIDs answers the registry lookup from the tick's memo, asking only
-// hostnames not yet asked this tick. A tick recorded before the memo asked
-// every call
+// hostnames not yet asked this tick
 func lookupNodeIDs(ctx workflow.Context, tick *TickContext, hostnames []string) (map[string]string, error) {
-	if changeVersion(ctx, compactReadsChangeID) == workflow.DefaultVersion {
-		return tick.deps.Registry.LookupNodeIDs(ctx, hostnames)
-	}
 	if missing := tick.memo.nodeIDs.missing(hostnames); len(missing) > 0 {
 		found, err := tick.deps.Registry.LookupNodeIDs(ctx, missing)
 		if err != nil {
@@ -654,16 +605,11 @@ func (m *Module) placementForPhase(ctx workflow.Context, tick *TickContext, phas
 		return read, nil
 	}
 	roles := slices.Sorted(maps.Keys(tick.spec.roles))
-	// the flag derives from executor results, so replay reproduces it; a tick
-	// recorded before the change waited on every read
+	// the flag derives from executor results, so replay reproduces it
 	freshness := placementRecent
-	legacy := changeVersion(ctx, changeDrivenSlurmSyncChangeID) == workflow.DefaultVersion
 	effected := tick.exec.takeEffected()
 	if len(tick.memo.placementByPhase) == 0 || effected {
 		freshness = placementFresh
-	}
-	if legacy {
-		freshness = placementFreshEveryRead
 	}
 	read, err := tick.deps.Placement.NodesInRoles(ctx, roles, tick.routed, freshness)
 	if err != nil {

@@ -342,7 +342,7 @@ oci.pull(
     ],
 )
 
-# NRO server runtime (Ubuntu 24.04). Check the matching packages_nro lock on refresh.
+# NRO runtime (Ubuntu 24.04). Check the matching packages_nro lock on refresh.
 oci.pull(
     name = "nro_ubuntu_noble",
     digest = "sha256:83f1b064a50512287718d82b40a56aa22f8bf79d3031aa966cc82ae863bfa01d",

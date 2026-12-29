@@ -45,8 +45,7 @@ func (r ResolvedScope) ScriptID() uuid.UUID {
 }
 
 // ResolveRunningScope is the pipeline whose workflow this context executes,
-// so a script cannot name another pipeline's pair. A cataloged pipeline's
-// run-selection tag is its catalog entry's one tag; any other pipeline's is
+// so a script cannot name another pipeline's pair. Its run-selection tag is
 // name, the spec's name
 func ResolveRunningScope(ctx workflow.Context, name string) (ResolvedScope, error) {
 	tls, ok := scriptrt.GetThreadLocalStorageFromContext(ctx)
@@ -65,21 +64,9 @@ func ResolveRunningScope(ctx workflow.Context, name string) (ResolvedScope, erro
 	return ResolvedScope{scope: scope, scriptID: running.ScriptID, tag: tag}, nil
 }
 
-// runSelectionTag keeps a cataloged pipeline on its catalog entry's tag,
-// the tag its retained runs carry. An uncataloged pipeline's name is its tag
-//
-// TODO: drop the catalog check once no retained history carries a catalog tag
+// runSelectionTag is a pipeline's name: every run it launches carries the
+// name, so an empty one would tag its runs with nothing
 func runSelectionTag(scope PipelineScope, name string) (string, error) {
-	for _, entry := range RegisteredPipelines() {
-		if entry.Scope != scope {
-			continue
-		}
-		if len(entry.RunSelectionTags) != 1 {
-			return "", fmt.Errorf("catalog entry %s/%s selects its runs by %v; a pipeline has exactly one tag",
-				scope.ScriptName, scope.EntrypointName, entry.RunSelectionTags)
-		}
-		return entry.RunSelectionTags[0], nil
-	}
 	if name == "" {
 		return "", fmt.Errorf("pipeline %s/%s has no name, and its name is the tag its runs carry", scope.ScriptName, scope.EntrypointName)
 	}

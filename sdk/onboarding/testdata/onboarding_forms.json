@@ -587,59 +587,6 @@
     "Dependencies": null
   },
   {
-    "ModuleName": "noderegistry",
-    "DisplayName": "Node Registry Module",
-    "Description": "Node registry sync behavior",
-    "FieldGroups": [
-      {
-        "Label": "Topology",
-        "Rows": [
-          {
-            "Fields": [
-              {
-                "ID": "noderegistry-topology-provider",
-                "JSONPath": "topology_provider",
-                "Label": "Topology Provider",
-                "Type": "text",
-                "Placeholder": "empty or \"per_node\"",
-                "HelpText": "Leave blank when another module (slurm or nautobot) provides topology. Set to per_node to treat every node as its own domain and rack, for clusters with no topology source at all (e.g. single-node GPU architectures such as RTX PRO 6000). per_node is never a fallback: it only applies when set here.",
-                "Required": false
-              }
-            ]
-          }
-        ]
-      },
-      {
-        "Label": "",
-        "Rows": [
-          {
-            "Fields": [
-              {
-                "ID": "noderegistry-enable-knowledge-graph-sync",
-                "JSONPath": "enable_knowledge_graph_sync",
-                "Label": "Enable Knowledge Graph Sync",
-                "Type": "checkbox",
-                "Placeholder": "",
-                "HelpText": "Sync node registry facts to the knowledge graph",
-                "Required": false
-              },
-              {
-                "ID": "noderegistry-enable-atomic-sync",
-                "JSONPath": "enable_atomic_sync",
-                "Label": "Enable Atomic Sync",
-                "Type": "checkbox",
-                "Placeholder": "",
-                "HelpText": "Buffer batches in a Temporal session and commit them in a single transaction",
-                "Required": false
-              }
-            ]
-          }
-        ]
-      }
-    ],
-    "Dependencies": null
-  },
-  {
     "ModuleName": "objectstore",
     "DisplayName": "Object Store",
     "Description": "Reads, lists and uploads objects in an S3 or GCS bucket",
@@ -1115,111 +1062,6 @@
     ]
   },
   {
-    "ModuleName": "kubernetes",
-    "DisplayName": "Kubernetes Module",
-    "Description": "Kubernetes cluster connection and node sync settings. Pair with noderegistry and syncnoderegistry (populator = \"kubernetes\") to populate the Node Registry from cluster nodes.",
-    "FieldGroups": [
-      {
-        "Label": "",
-        "Rows": [
-          {
-            "Fields": [
-              {
-                "ID": "k8s-kube-config-path",
-                "JSONPath": "kube_config_path",
-                "Label": "Kube Config Path",
-                "Type": "text",
-                "Placeholder": "e.g. /etc/maestro/kubeconfig",
-                "HelpText": "Path to the kubeconfig file for cluster authentication",
-                "Required": true
-              },
-              {
-                "ID": "k8s-sync-nodes-interval",
-                "JSONPath": "sync_nodes_interval",
-                "Label": "Sync Nodes Interval",
-                "Type": "text",
-                "Placeholder": "e.g. 5m",
-                "HelpText": "How often to sync node state from the cluster (Go duration)",
-                "Required": true
-              }
-            ]
-          },
-          {
-            "Fields": [
-              {
-                "ID": "k8s-cr-status-polling-interval",
-                "JSONPath": "cr_status_polling_interval",
-                "Label": "CR Status Polling Interval",
-                "Type": "text",
-                "Placeholder": "e.g. 30s",
-                "HelpText": "How often to poll custom resource status (Go duration, optional)",
-                "Required": false
-              },
-              {
-                "ID": "k8s-domain-label-key",
-                "JSONPath": "domain_label_key",
-                "Label": "Domain Label Key",
-                "Type": "text",
-                "Placeholder": "e.g. nvidia.com/domain",
-                "HelpText": "Kubernetes node label key used to identify domains",
-                "Required": false
-              }
-            ]
-          },
-          {
-            "Fields": [
-              {
-                "ID": "k8s-cluster-names",
-                "JSONPath": "cluster_names",
-                "Label": "Cluster Names",
-                "Type": "text_list",
-                "Placeholder": "e.g. alpha,beta",
-                "HelpText": "Optional kubeconfig context names to sync. Empty syncs all contexts.",
-                "Required": false
-              }
-            ]
-          },
-          {
-            "Fields": [
-              {
-                "ID": "k8s-denied-annotation-keys",
-                "JSONPath": "denied_annotation_keys",
-                "Label": "Denied Annotation Keys",
-                "Type": "text_list",
-                "Placeholder": "e.g. example.com/retired-check",
-                "HelpText": "Reject nonempty writes to these exact annotation keys in update_cr_metadata. Empty values remain allowed for cleanup. Enforced by activities, including calls from existing workflows. Empty permits all keys.",
-                "Required": false
-              }
-            ]
-          },
-          {
-            "Fields": [
-              {
-                "ID": "k8s-idle-blocker-enabled",
-                "JSONPath": "idle_blocker_enabled",
-                "Label": "Idle Blocker Enabled",
-                "Type": "checkbox",
-                "Placeholder": "",
-                "HelpText": "When enabled, Remediation Orchestrator maintains idle-blocker pods on cluster nodes until explicitly released via delete_idle_blocker_pod. Release is keyed to the node's Kubernetes UID; sync does not recreate a released pod for that UID. A replacement node reusing the hostname but with a new UID is treated as newly ingested. Disabling stops reconciliation but does not remove existing pods.",
-                "Required": false
-              },
-              {
-                "ID": "k8s-idle-blocker-namespace",
-                "JSONPath": "idle_blocker_namespace",
-                "Label": "Idle Blocker Namespace",
-                "Type": "text",
-                "Placeholder": "default",
-                "HelpText": "Optional. Defaults to \"default\". Overrides the default namespace for idle-blocker pods during sync auto-activation and when Starlark calls omit namespace.",
-                "Required": false
-              }
-            ]
-          }
-        ]
-      }
-    ],
-    "Dependencies": null
-  },
-  {
     "ModuleName": "mqtt",
     "DisplayName": "MQTT",
     "Description": "Starts workflows from messages on an MQTT broker",
@@ -1336,63 +1178,6 @@
     ],
     "Dependencies": [
       "signalstore"
-    ]
-  },
-  {
-    "ModuleName": "scriptnoderegistrypopulator",
-    "DisplayName": "Script Node Registry Populator",
-    "Description": "Populates the node registry from a Starlark script entrypoint; no additional configuration required",
-    "FieldGroups": null,
-    "Dependencies": null
-  },
-  {
-    "ModuleName": "syncnoderegistry",
-    "DisplayName": "Sync Node Registry Module",
-    "Description": "Periodically syncs the node registry from a populator (e.g. a Starlark script)",
-    "FieldGroups": [
-      {
-        "Label": "",
-        "Rows": [
-          {
-            "Fields": [
-              {
-                "ID": "syncnoderegistry-sync-interval",
-                "JSONPath": "sync_interval",
-                "Label": "Sync Interval",
-                "Type": "duration",
-                "Placeholder": "e.g. 300s, 5m, 1h",
-                "HelpText": "How often to run the populator and sync the node registry",
-                "Required": true
-              },
-              {
-                "ID": "syncnoderegistry-populator",
-                "JSONPath": "populator",
-                "Label": "Populator",
-                "Type": "text",
-                "Placeholder": "script",
-                "HelpText": "Source used to populate node registry rows; 'script' or 'kubernetes' are supported. Select that module too: script needs Script Node Registry Populator and kubernetes needs Kubernetes Module",
-                "Required": true
-              }
-            ]
-          },
-          {
-            "Fields": [
-              {
-                "ID": "syncnoderegistry-hostname-tag-patterns",
-                "JSONPath": "hostname_tag_patterns",
-                "Label": "Hostname Tag Patterns",
-                "Type": "key_value_map",
-                "Placeholder": "scontrol-host = .*-login.*",
-                "HelpText": "One `tag = hostname_regex` pair per line; nodes whose hostname matches the regex get the tag",
-                "Required": false
-              }
-            ]
-          }
-        ]
-      }
-    ],
-    "Dependencies": [
-      "noderegistry"
     ]
   },
   {
@@ -1958,6 +1743,221 @@
     "Dependencies": [
       "command",
       "ssh"
+    ]
+  },
+  {
+    "ModuleName": "noderegistry",
+    "DisplayName": "Node Registry Module",
+    "Description": "Node registry sync behavior",
+    "FieldGroups": [
+      {
+        "Label": "Topology",
+        "Rows": [
+          {
+            "Fields": [
+              {
+                "ID": "noderegistry-topology-provider",
+                "JSONPath": "topology_provider",
+                "Label": "Topology Provider",
+                "Type": "text",
+                "Placeholder": "empty or \"per_node\"",
+                "HelpText": "Leave blank when another module (slurm or nautobot) provides topology. Set to per_node to treat every node as its own domain and rack, for clusters with no topology source at all (e.g. single-node GPU architectures such as RTX PRO 6000). per_node is never a fallback: it only applies when set here.",
+                "Required": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "Label": "",
+        "Rows": [
+          {
+            "Fields": [
+              {
+                "ID": "noderegistry-enable-knowledge-graph-sync",
+                "JSONPath": "enable_knowledge_graph_sync",
+                "Label": "Enable Knowledge Graph Sync",
+                "Type": "checkbox",
+                "Placeholder": "",
+                "HelpText": "Sync node registry facts to the knowledge graph",
+                "Required": false
+              },
+              {
+                "ID": "noderegistry-enable-atomic-sync",
+                "JSONPath": "enable_atomic_sync",
+                "Label": "Enable Atomic Sync",
+                "Type": "checkbox",
+                "Placeholder": "",
+                "HelpText": "Buffer batches in a Temporal session and commit them in a single transaction",
+                "Required": false
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "Dependencies": null
+  },
+  {
+    "ModuleName": "kubernetes",
+    "DisplayName": "Kubernetes Module",
+    "Description": "Kubernetes cluster connection and node sync settings. Pair with noderegistry and syncnoderegistry (populator = \"kubernetes\") to populate the Node Registry from cluster nodes.",
+    "FieldGroups": [
+      {
+        "Label": "",
+        "Rows": [
+          {
+            "Fields": [
+              {
+                "ID": "k8s-kube-config-path",
+                "JSONPath": "kube_config_path",
+                "Label": "Kube Config Path",
+                "Type": "text",
+                "Placeholder": "e.g. /etc/maestro/kubeconfig",
+                "HelpText": "Path to the kubeconfig file for cluster authentication",
+                "Required": true
+              },
+              {
+                "ID": "k8s-sync-nodes-interval",
+                "JSONPath": "sync_nodes_interval",
+                "Label": "Sync Nodes Interval",
+                "Type": "text",
+                "Placeholder": "e.g. 5m",
+                "HelpText": "How often to sync node state from the cluster (Go duration)",
+                "Required": true
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "k8s-cr-status-polling-interval",
+                "JSONPath": "cr_status_polling_interval",
+                "Label": "CR Status Polling Interval",
+                "Type": "text",
+                "Placeholder": "e.g. 30s",
+                "HelpText": "How often to poll custom resource status (Go duration, optional)",
+                "Required": false
+              },
+              {
+                "ID": "k8s-domain-label-key",
+                "JSONPath": "domain_label_key",
+                "Label": "Domain Label Key",
+                "Type": "text",
+                "Placeholder": "e.g. nvidia.com/domain",
+                "HelpText": "Kubernetes node label key used to identify domains",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "k8s-cluster-names",
+                "JSONPath": "cluster_names",
+                "Label": "Cluster Names",
+                "Type": "text_list",
+                "Placeholder": "e.g. alpha,beta",
+                "HelpText": "Optional kubeconfig context names to sync. Empty syncs all contexts.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "k8s-denied-annotation-keys",
+                "JSONPath": "denied_annotation_keys",
+                "Label": "Denied Annotation Keys",
+                "Type": "text_list",
+                "Placeholder": "e.g. example.com/retired-check",
+                "HelpText": "Reject nonempty writes to these exact annotation keys in update_cr_metadata. Empty values remain allowed for cleanup. Enforced by activities, including calls from existing workflows. Empty permits all keys.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "k8s-idle-blocker-enabled",
+                "JSONPath": "idle_blocker_enabled",
+                "Label": "Idle Blocker Enabled",
+                "Type": "checkbox",
+                "Placeholder": "",
+                "HelpText": "When enabled, Remediation Orchestrator maintains idle-blocker pods on cluster nodes until explicitly released via delete_idle_blocker_pod. Release is keyed to the node's Kubernetes UID; sync does not recreate a released pod for that UID. A replacement node reusing the hostname but with a new UID is treated as newly ingested. Disabling stops reconciliation but does not remove existing pods.",
+                "Required": false
+              },
+              {
+                "ID": "k8s-idle-blocker-namespace",
+                "JSONPath": "idle_blocker_namespace",
+                "Label": "Idle Blocker Namespace",
+                "Type": "text",
+                "Placeholder": "default",
+                "HelpText": "Optional. Defaults to \"default\". Overrides the default namespace for idle-blocker pods during sync auto-activation and when Starlark calls omit namespace.",
+                "Required": false
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "Dependencies": null
+  },
+  {
+    "ModuleName": "scriptnoderegistrypopulator",
+    "DisplayName": "Script Node Registry Populator",
+    "Description": "Populates the node registry from a Starlark script entrypoint; no additional configuration required",
+    "FieldGroups": null,
+    "Dependencies": null
+  },
+  {
+    "ModuleName": "syncnoderegistry",
+    "DisplayName": "Sync Node Registry Module",
+    "Description": "Periodically syncs the node registry from a populator (e.g. a Starlark script)",
+    "FieldGroups": [
+      {
+        "Label": "",
+        "Rows": [
+          {
+            "Fields": [
+              {
+                "ID": "syncnoderegistry-sync-interval",
+                "JSONPath": "sync_interval",
+                "Label": "Sync Interval",
+                "Type": "duration",
+                "Placeholder": "e.g. 300s, 5m, 1h",
+                "HelpText": "How often to run the populator and sync the node registry",
+                "Required": true
+              },
+              {
+                "ID": "syncnoderegistry-populator",
+                "JSONPath": "populator",
+                "Label": "Populator",
+                "Type": "text",
+                "Placeholder": "script",
+                "HelpText": "Source used to populate node registry rows; 'script' or 'kubernetes' are supported. Select that module too: script needs Script Node Registry Populator and kubernetes needs Kubernetes Module",
+                "Required": true
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "syncnoderegistry-hostname-tag-patterns",
+                "JSONPath": "hostname_tag_patterns",
+                "Label": "Hostname Tag Patterns",
+                "Type": "key_value_map",
+                "Placeholder": "scontrol-host = .*-login.*",
+                "HelpText": "One `tag = hostname_regex` pair per line; nodes whose hostname matches the regex get the tag",
+                "Required": false
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "Dependencies": [
+      "noderegistry"
     ]
   },
   {

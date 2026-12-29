@@ -934,11 +934,9 @@ func launchTestInvocations() []sharedresultstore.DispatchInvocation {
 	}
 }
 
-// The batch contract must be the serial path's, byte for byte: the same run,
-// sequence, sender, suite, accepted nodes and invocations, sent at the start's
-// own clock read, through
-// the one builder both paths share. The touchless suite holds its serial path
-// to the same builder output for the same fixture
+// The batch contract must be the shared builder's, byte for byte: the same
+// run, sequence, sender, suite, accepted nodes and invocations, sent at the
+// start's own clock read
 func TestLaunchScreenTestsBuildsTheSerialDispatchContract(t *testing.T) {
 	t.Parallel()
 	h := newLaunchHarness(t)
@@ -973,7 +971,7 @@ func TestLaunchScreenTestsBuildsTheSerialDispatchContract(t *testing.T) {
 	}
 	got := h.startArgs[0].LaunchArgs[sharedresultstore.DispatchContractLaunchArg].(string)
 	if got != want {
-		t.Errorf("batch contract = %v\nwant the serial path's %s", got, want)
+		t.Errorf("batch contract = %v\nwant the builder's %s", got, want)
 	}
 
 	var message v3.TestInvocationMessage

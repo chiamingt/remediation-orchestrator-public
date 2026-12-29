@@ -4,12 +4,6 @@
 package pipeline
 
 import (
-	"bufio"
-	"fmt"
-	"os"
-	"path/filepath"
-	"regexp"
-	"strings"
 	"testing"
 )
 
@@ -71,66 +65,25 @@ func TestPipelineVocabularyStringValues(t *testing.T) {
 	}
 }
 
-// TestEveryRegisteredPhaseIsInStarlarkContractFixture also covers registry entries
-// absent from the string-value pins above. The synthetic PHASE fixture keeps the
-// workflow vocabulary independent of the Go registry.
-func TestEveryRegisteredPhaseIsInStarlarkContractFixture(t *testing.T) {
-	starlarkPhases, err := parseStarlarkPhaseStruct(filepath.Join("testdata", "phase_vocabulary_contract.star"))
-	if err != nil {
-		t.Fatalf("parse PHASE struct: %v", err)
+// TestPhaseTypeValidIsTokenWellFormednessOnly pins that any well-formed name is
+// a phase: the check is on the token's form, never on a list of known phases
+func TestPhaseTypeValidIsTokenWellFormednessOnly(t *testing.T) {
+	tests := []struct {
+		name  string
+		phase PhaseType
+		want  bool
+	}{
+		{"registered non-enum phase", PhaseFastInDomain, true},
+		{"empty string", PhaseType(""), false},
+		{"lowercase token", PhaseType("fast_in_domain"), false},
+		{"token with space", PhaseType("FAST IN DOMAIN"), false},
+		{"well-formed unregistered token", PhaseType("SOME_FUTURE_PHASE"), true},
 	}
-
-	for _, pipeline := range RegisteredPipelines() {
-		phases, err := RegisteredPhases(pipeline.Scope)
-		if err != nil {
-			t.Fatalf("RegisteredPhases(%s): %v", pipeline.ID, err)
-		}
-		for _, phase := range phases {
-			if phase.Name == PhaseNone {
-				continue
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.phase.Valid(); got != tt.want {
+				t.Errorf("PhaseType(%q).Valid() = %v, want %v", tt.phase, got, tt.want)
 			}
-			if !starlarkPhases[string(phase.Name)] {
-				t.Errorf("%s registers phase %s, missing from PHASE in phase_vocabulary_contract.star",
-					pipeline.ID, phase.Name)
-			}
-		}
+		})
 	}
-}
-
-// parseStarlarkPhaseStruct reads path and returns the set of string values assigned
-// inside the PHASE = struct(...) block. It is deliberately narrow: it only needs to
-// parse this one struct shape, not general Starlark.
-func parseStarlarkPhaseStruct(path string) (map[string]bool, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-
-	fieldPattern := regexp.MustCompile(`^\s*[A-Z_]+\s*=\s*"([^"]*)"\s*,?\s*$`)
-	values := make(map[string]bool)
-	inStruct := false
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if !inStruct {
-			if strings.HasPrefix(strings.TrimSpace(line), "PHASE = struct(") {
-				inStruct = true
-			}
-			continue
-		}
-		if strings.HasPrefix(strings.TrimSpace(line), ")") {
-			break
-		}
-		if match := fieldPattern.FindStringSubmatch(line); match != nil {
-			values[match[1]] = true
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, err
-	}
-	if !inStruct {
-		return nil, fmt.Errorf("parse PHASE struct: no \"PHASE = struct(\" block found in %s", path)
-	}
-	return values, nil
 }

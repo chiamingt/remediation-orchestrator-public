@@ -3,9 +3,8 @@
 
 // The screentest module boundary: the slice of the parent module the
 // wrappers perform against, with every policy knob already pinned — the
-// wiring-side adapter binds *screentest.Module to this interface and states
-// the pins (async launch, sieve off), because it lives
-// where the screentest package is importable and this one does not. Contract
+// wiring-side adapter binds *screentest.Module to this interface, because it
+// lives where the screentest package is importable and this one does not. Contract
 // types live in the pipeline subpackage, the one home both sides can import
 package touchless
 
@@ -42,30 +41,13 @@ func (r ResolvedScreenTest) DeclaresLaunchArg(name string) bool {
 	return slices.Contains(r.declaredLaunchArgs, name)
 }
 
-// ScreenTestLaunchArgs carries one gated launch without positional policy arguments.
-type ScreenTestLaunchArgs struct {
-	pipeline.ScreenTestLaunchOptions
-	Test ResolvedScreenTest
-}
-
 type screentestModule interface {
 	ApplyTransitionRecords(ctx workflow.Context, args pipeline.ApplyTransitionRecordsArgs) (*pipeline.ApplyTransitionRecordsResult, error)
-	// BatchApplyNodeTransition stays for replaying ticks recorded before batching
-	BatchApplyNodeTransition(ctx workflow.Context, args pipeline.BatchApplyNodeTransitionArgs) (*pipeline.BatchApplyNodeTransitionResult, error)
 
 	// ResolveScreenTest looks up a test's registered configuration; the
 	// lookup records the test's whole script in history, so a tick resolves
 	// each test once rather than at every launch
 	ResolveScreenTest(ctx workflow.Context, scriptName, workflowName string) (ResolvedScreenTest, error)
-
-	// LaunchScreenTest stays for replaying ticks recorded before batch launch.
-	// It builds arguments only after can_launch chooses the exact node subset,
-	// so request arguments cannot target refused nodes. An empty workflow ID
-	// pipeline name preserves existing naming.
-	//
-	// TODO: delete with the touchless_batch_launch version gate once no
-	// history recorded before it is retained
-	LaunchScreenTest(ctx workflow.Context, args ScreenTestLaunchArgs) (launched bool, workflowID string, launchable []string, err error)
 
 	// LaunchScreenTests gates and starts a phase's tests from one activity per
 	// chunk, answering every request in request order

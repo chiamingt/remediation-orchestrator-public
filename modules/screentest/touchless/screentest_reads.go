@@ -32,7 +32,7 @@ type historyModule interface {
 // pipelineEvidence implements EvidenceCapability over the screentest module
 // and modules/history. It holds no pipeline identity: scope rides each call
 // from the engine, so one instance serves any registered pipeline it is
-// handed, reading by the tags that scope's catalog entry carries
+// handed, reading by that scope's run-selection tag
 type pipelineEvidence struct {
 	screentest screentestModule
 	history    historyModule

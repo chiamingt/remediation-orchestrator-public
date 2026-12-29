@@ -56,7 +56,7 @@ func TestIBNetworkDeviceDiscoveryFollowsSysfsSymlinks(t *testing.T) {
 		withoutNet       bool
 		missingRoot      bool
 		permissionDenied bool
-		lookupLoop       bool
+		brokenLink       bool
 	}{
 		{name: "follows sysfs links without following backlinks", withInterface: true},
 		{name: "skips adapters without net directories", withInterface: true, withoutNet: true},
@@ -64,7 +64,7 @@ func TestIBNetworkDeviceDiscoveryFollowsSysfsSymlinks(t *testing.T) {
 		{name: "only adapters without net directories", withoutNet: true},
 		{name: "missing root remains an error", missingRoot: true},
 		{name: "permission error with a readable adapter", withInterface: true, withoutNet: true, permissionDenied: true},
-		{name: "lookup error with a readable adapter", withInterface: true, withoutNet: true, lookupLoop: true},
+		{name: "lookup error with a readable adapter", withInterface: true, withoutNet: true, brokenLink: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			if tt.permissionDenied && os.Geteuid() == 0 {
@@ -106,8 +106,8 @@ func TestIBNetworkDeviceDiscoveryFollowsSysfsSymlinks(t *testing.T) {
 					links[filepath.Join(iface, "device")] = pci
 					want = filepath.Join(root, adapter.name, "device", "net", "ibp27s0")
 				}
-				if adapter.name == "mlx5_0" && tt.lookupLoop {
-					links[filepath.Join(hca, "device")] = filepath.Join(hca, "device")
+				if adapter.name == "mlx5_0" && tt.brokenLink {
+					links[filepath.Join(hca, "device")] = filepath.Join(pci, "missing")
 				}
 				for link, target := range links {
 					if err := os.Symlink(target, link); err != nil {
@@ -128,7 +128,7 @@ func TestIBNetworkDeviceDiscoveryFollowsSysfsSymlinks(t *testing.T) {
 
 			command := exec.Command("sh", "-c", "find "+strings.Join(ibNetworkDeviceDiscoveryArgs(root), " "))
 			output, err := command.CombinedOutput()
-			if tt.missingRoot || tt.permissionDenied || tt.lookupLoop {
+			if tt.missingRoot || tt.permissionDenied || tt.brokenLink {
 				if err == nil {
 					t.Fatalf("discovery succeeded despite a lookup error: %s", output)
 				}

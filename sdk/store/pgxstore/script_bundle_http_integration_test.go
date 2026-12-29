@@ -218,8 +218,9 @@ func TestBundleHTTPInitializesEmptyTenant(t *testing.T) {
 			Scripts:       scriptbundle.ScriptSelection{Root: "scripts"},
 		},
 		Files: []scriptbundle.ScriptBundleFile{
+			{Path: "scripts/main.star", Content: "load(\"helper.star\", \"result\")\nanswer = result\n"},
+			{Path: "scripts/helper.star", Content: "load(\"library.star\", \"value\")\nresult = value\n"},
 			{Path: "scripts/library.star", Content: "value = 1\n"},
-			{Path: "scripts/main.star", Content: "load(\"library.star\", \"value\")\nresult = value\n"},
 		},
 	}
 	body, err := json.Marshal(payload)
@@ -231,34 +232,100 @@ func TestBundleHTTPInitializesEmptyTenant(t *testing.T) {
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 	var plan scriptbundleplan.Plan
-	if err = json.Unmarshal(response.Body.Bytes(), &plan); err != nil || response.Code != http.StatusOK || !plan.Valid || len(plan.Create) != 2 {
+	if err = json.Unmarshal(response.Body.Bytes(), &plan); err != nil || response.Code != http.StatusOK || !plan.Valid || len(plan.Create) != len(payload.Files) {
 		t.Fatalf("first plan = %+v, status = %d, error = %v", plan, response.Code, err)
 	}
-	request = httptest.NewRequest(http.MethodPut, "/api/v1/tenant/edit-test/bundle", bytes.NewReader(body))
-	request.Header.Set("Content-Type", scriptbundleapi.MediaType)
-	request.Header.Set("If-Match", scriptbundleapi.GenerationETag(plan.BaseGeneration))
-	response = httptest.NewRecorder()
-	handler.ServeHTTP(response, request)
-	var deployment scriptbundleapi.DeploymentResponse
-	if err = json.Unmarshal(response.Body.Bytes(), &deployment); err != nil || response.Code != http.StatusOK || deployment.Outcome != scriptbundlerelease.OutcomeActivated || deployment.Generation != plan.BaseGeneration+1 {
-		t.Fatalf("first deployment = %+v, status = %d, error = %v, body = %s", deployment, response.Code, err, response.Body.String())
+	deploy := func(payload scriptbundle.ScriptBundlePayload, generation int64) int64 {
+		t.Helper()
+		response := bundleRequest(t, handler, http.MethodPut, "/api/v1/tenant/edit-test/bundle", payload, generation, http.StatusOK)
+		var deployment scriptbundleapi.DeploymentResponse
+		if err := json.Unmarshal(response.Body.Bytes(), &deployment); err != nil {
+			t.Fatal(err)
+		}
+		if deployment.Outcome != scriptbundlerelease.OutcomeActivated || deployment.Generation != generation+1 {
+			t.Fatalf("deployment at generation %d = %+v", generation, deployment)
+		}
+		return deployment.Generation
 	}
 	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID.String())
-	main, err := db.GetLatestVersionOfScript(ctx, "main.star")
-	if err != nil {
-		t.Fatal(err)
+	latest := func(name string) uuid.UUID {
+		t.Helper()
+		script, err := db.GetLatestVersionOfScript(ctx, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return script.ID
 	}
-	library, err := db.GetLatestVersionOfScript(ctx, "library.star")
-	if err != nil {
-		t.Fatal(err)
+	assertPin := func(parent uuid.UUID, name string, dependency uuid.UUID) {
+		t.Helper()
+		want := scriptrt.DependencyEdge{
+			Name:               name,
+			DependencyScriptID: dependency,
+			Resolution:         scriptrt.DependencyResolutionPinned,
+		}
+		edges, err := db.GetScriptDependencies(ctx, parent)
+		if err != nil || len(edges) != 1 || edges[0] != want {
+			t.Fatalf("dependencies of %s = %+v, error = %v, want %+v", parent, edges, err, want)
+		}
 	}
-	edges, err := db.GetScriptDependencies(ctx, main.ID)
-	if err != nil || len(edges) != 1 || edges[0].DependencyScriptID != library.ID {
-		t.Fatalf("first release dependency pins = %+v, error = %v", edges, err)
-	}
+
+	generation := deploy(payload, plan.BaseGeneration)
+	main1, helper1, library1 := latest("main.star"), latest("helper.star"), latest("library.star")
+	assertPin(main1, "helper.star", helper1)
+	assertPin(helper1, "library.star", library1)
 	assertRowCount(t, db, `SELECT count(*) FROM scripts script JOIN tenants tenant
 		ON script.script_release_id = tenant.active_script_release_id
-		WHERE tenant.uuid = @tenant_uuid`, pgx.NamedArgs{"tenant_uuid": tenantUUID}, 2)
+		WHERE tenant.uuid = @tenant_uuid`, pgx.NamedArgs{"tenant_uuid": tenantUUID}, 3)
+
+	// An upload of only the library must re-pin both retained callers without
+	// changing the dependencies of scripts from the previous release.
+	payload.Files = []scriptbundle.ScriptBundleFile{{Path: "scripts/library.star", Content: "value = 2\n"}}
+	deploy(payload, generation)
+	main2, helper2, library2 := latest("main.star"), latest("helper.star"), latest("library.star")
+	if main2 == main1 || helper2 == helper1 || library2 == library1 {
+		t.Fatal("expected new revisions for the library and both callers")
+	}
+	assertPin(main1, "helper.star", helper1)
+	assertPin(helper1, "library.star", library1)
+	assertPin(main2, "helper.star", helper2)
+	assertPin(helper2, "library.star", library2)
+}
+
+func TestBundleHTTPRejectsSyntaxErrorAtomically(t *testing.T) {
+	db := newTestStore(t)
+	tenantUUID := uuid.New()
+	insertTestTenant(t, db, tenantUUID)
+	setActiveTestConfig(t, db, tenantUUID, "")
+	handler, _ := newEditHandler(t, db, tenantUUID)
+	before, err := db.ReadBundleSnapshot(t.Context(), tenantUUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := scriptbundle.ScriptBundlePayload{
+		SchemaVersion: scriptbundle.PayloadSchemaVersion,
+		Manifest:      scriptbundle.ScriptBundleManifest{SchemaVersion: scriptbundle.ManifestSchemaVersion},
+		Files: []scriptbundle.ScriptBundleFile{
+			{Path: "scripts/a.star", Content: "value = 1\n"},
+			{Path: "scripts/b.star", Content: "def broken(:"},
+		},
+	}
+	const path = "/api/v1/tenant/edit-test/bundle"
+	response := bundleRequest(t, handler, http.MethodPut, path, payload, before.Generation, http.StatusUnprocessableEntity)
+	if !bytes.Contains(response.Body.Bytes(), []byte("b.star")) {
+		t.Fatalf("expected diagnostic for b.star, got %s", response.Body.String())
+	}
+	after, err := db.ReadBundleSnapshot(t.Context(), tenantUUID)
+	if err != nil || after.Generation != before.Generation || len(after.Scripts) != 0 {
+		t.Fatalf("rejected upload left snapshot %+v, error = %v", after, err)
+	}
+
+	payload.Files[1].Content = "value = 2\n"
+	bundleRequest(t, handler, http.MethodPut, path, payload, before.Generation, http.StatusOK)
+	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID.String())
+	names, err := db.GetAllScriptNames(ctx)
+	if err != nil || !slices.Equal(names, []string{"a.star", "b.star"}) {
+		t.Fatalf("scripts after retry = %v, error = %v", names, err)
+	}
 }
 
 type bundleIntegrationTenantResolver struct {

@@ -461,18 +461,17 @@ func TestClassifyMemberStates(t *testing.T) {
 		// an exit older than the failing run belongs to an earlier trip
 		// the repair owner has the node in its own role, moved back before its exit
 		// or repairing in place: it is under repair, never routed
-		{"exhausted in its own role under repair", "SNST", with(at("r1", owing("SNST", dispositionSettledExhausted)), func(f *memberFacts) { f.RepairingHoldsChange, f.OpenRemediationEntry = true, true }), memberVerdict{State: stateComing, Coming: comingRepairing, Owed: "SNST"}},
+		{"exhausted in its own role under repair", "SNST", with(at("r1", owing("SNST", dispositionSettledExhausted)), func(f *memberFacts) { f.OpenRemediationEntry = true }), memberVerdict{State: stateComing, Coming: comingRepairing, Owed: "SNST"}},
 		{"exhausted in its own role under repair past its wait", "SNST", with(at("r1", owing("SNST", dispositionSettledExhausted)), func(f *memberFacts) {
-			f.RepairingHoldsChange, f.OpenRemediationEntry, f.RepairWindowStart = true, true, now.Add(-2*time.Hour)
+			f.OpenRemediationEntry, f.RepairWindowStart = true, now.Add(-2*time.Hour)
 		}), memberVerdict{State: stateIgnored, Ignored: ignoredOverdue, Owed: "SNST"}},
-		{"exhausted in its own role before the change still routes", "SNST", with(at("r1", owing("SNST", dispositionSettledExhausted)), func(f *memberFacts) { f.OpenRemediationEntry = true }), memberVerdict{State: stateComing, Coming: comingRouted, Owed: "SNST"}},
-		{"exhausted in its own role with no entry routes", "SNST", with(at("r1", owing("SNST", dispositionSettledExhausted)), func(f *memberFacts) { f.RepairingHoldsChange = true }), memberVerdict{State: stateComing, Coming: comingRouted, Owed: "SNST"}},
+		{"exhausted in its own role with no entry routes", "SNST", at("r1", owing("SNST", dispositionSettledExhausted)), memberVerdict{State: stateComing, Coming: comingRouted, Owed: "SNST"}},
 		{"exit past the wait is returned late, not repairing", "SNST", with(at("r1", owing("SNST", dispositionSettledExhausted)), func(f *memberFacts) {
-			f.RepairingHoldsChange, f.RepairWindowStart, f.ReturnedAt = true, now.Add(-3*time.Hour), now.Add(-time.Minute)
+			f.RepairWindowStart, f.ReturnedAt = now.Add(-3*time.Hour), now.Add(-time.Minute)
 		}), memberVerdict{State: stateIgnored, Ignored: ignoredReturnedLate, Owed: "SNST"}},
-		{"credit after the exit settles", "SNST", with(present(owing("MNST", dispositionFirstLaunch), dispositionSettledCredited), func(f *memberFacts) { f.RepairingHoldsChange = true }), memberVerdict{State: stateSettled, Owed: "MNST"}},
-		{"failed retest still parks under the change", "SNST", with(at("r1", owing("SNST", dispositionRetestFailed)), func(f *memberFacts) { f.RepairingHoldsChange = true }), memberVerdict{State: stateParked, Parked: parkedRetestFailed, Owed: "SNST"}},
-		{"a later phase still routes under the change", "WLST", with(at("r3", owing("WLST", dispositionSettledExhausted)), func(f *memberFacts) { f.RepairingHoldsChange = true }), memberVerdict{State: stateIgnored, Ignored: ignoredWrittenOff, Owed: "WLST"}},
+		{"credit after the exit settles", "SNST", present(owing("MNST", dispositionFirstLaunch), dispositionSettledCredited), memberVerdict{State: stateSettled, Owed: "MNST"}},
+		{"failed retest still parks", "SNST", at("r1", owing("SNST", dispositionRetestFailed)), memberVerdict{State: stateParked, Parked: parkedRetestFailed, Owed: "SNST"}},
+		{"a later phase still routes", "WLST", at("r3", owing("WLST", dispositionSettledExhausted)), memberVerdict{State: stateIgnored, Ignored: ignoredWrittenOff, Owed: "WLST"}},
 		{"unplaced node with a stale exit is still away", "SNST", with(away(owing("SNST", dispositionSettledExhausted)), func(f *memberFacts) { f.ReturnedAt = now.Add(-3 * time.Hour) }), memberVerdict{State: stateComing, Coming: comingRouted, Owed: "SNST"}},
 
 		// a middle phase

@@ -153,7 +153,7 @@ func TestAssembleSlurmWrappedPipelineWiresSpecBindings(t *testing.T) {
 	}
 	started := screentestFake.batchCalls[0].Requests[0]
 	if tag := liveScope(t).RunSelectionTag(); !slices.Contains(started.Tags, tag) {
-		t.Errorf("launch tags = %v, want the live pipeline's catalog tag %q", started.Tags, tag)
+		t.Errorf("launch tags = %v, want the live pipeline's tag %q", started.Tags, tag)
 	}
 	gotHosts := append([]string(nil), started.Hostnames...)
 	slices.Sort(gotHosts)

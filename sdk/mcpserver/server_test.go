@@ -28,6 +28,7 @@ const mcpSessionIDHeader = "Mcp-Session-Id"
 var expectedMCPToolNames = []string{
 	"node_history",
 	"node_history_batch",
+	"node_registry_list",
 	"node_registry_lookup",
 	"node_status",
 	"recidivist_check",
@@ -143,14 +144,20 @@ func TestStreamableHTTPHandler_ToolsList(t *testing.T) {
 	for _, tool := range out.Result.Tools {
 		gotNames[tool.Name] = true
 		if tool.Name == "node_registry_lookup" {
-			props, ok := tool.InputSchema["properties"].(map[string]any)
-			if !ok || len(props) != 2 || props["hostname"] == nil || props["datacenter_node_id"] == nil {
-				t.Errorf("registry lookup properties = %v, want hostname and datacenter_node_id only", props)
+			if !strings.Contains(tool.Description, "the pair system_name and system_node_id") {
+				t.Errorf("registry lookup description omits the system identifier pair: %q", tool.Description)
 			}
-			for name, want := range map[string]string{
+			props, ok := tool.InputSchema["properties"].(map[string]any)
+			descriptions := map[string]string{
 				"hostname":           "Hostname to look up. Supply exactly one identifier.",
 				"datacenter_node_id": "Datacenter node ID to look up. Supply exactly one identifier.",
-			} {
+				"system_name":        "Name of the system that assigned the ID. Requires system_node_id.",
+				"system_node_id":     "Latest node ID in that system. Requires system_name.",
+			}
+			if !ok || len(props) != len(descriptions) {
+				t.Errorf("registry lookup properties = %v, want %d properties", props, len(descriptions))
+			}
+			for name, want := range descriptions {
 				if prop, _ := props[name].(map[string]any); prop["description"] != want {
 					t.Errorf("registry lookup %s description = %v, want %q", name, prop["description"], want)
 				}

@@ -516,7 +516,7 @@ func (v memberVerdict) retestsHere(phase phaseSpec) bool {
 // leavingRoute is the failure route recorded with the member's outcome: only a
 // member leaving through the route (sent there now or written off by it)
 // carries it; every other member records none. A member under repair carries
-// it held: an exhausted one reads as repairing only under the replay gate
+// it held, exhausted or not
 func (v memberVerdict) leavingRoute(route failureRoute) failureRoute {
 	if v.State == stateComing && v.Coming == comingRepairing {
 		route.held = true
@@ -568,10 +568,6 @@ type memberFacts struct {
 	RepairWindowStart    time.Time
 	ReturnedAt           time.Time
 	OpenRemediationEntry bool
-	// RepairingHoldsChange is the tick's answer to the touchless_repairing_holds
-	// replay gate: false only on a tick recorded before it, which replays the old
-	// rule; deleted with the gate
-	RepairingHoldsChange bool
 	// PeerPassedOn says a peer of the member's wider-than-node group was
 	// passed on past the phase the member owes without it
 	PeerPassedOn bool
@@ -850,7 +846,7 @@ func comingFor(f *memberFacts, w workAt, repairing bool) comingReason {
 	switch {
 	case w.evidence == dispositionRetestPending:
 		return comingRetest
-	case f.RepairingHoldsChange && repairing && w.routed():
+	case repairing && w.routed():
 		// the repair owner has it in the role the route would act from, whether
 		// it moved back before writing its exit or repairs in place; routing it
 		// again would drain and move a node mid-repair

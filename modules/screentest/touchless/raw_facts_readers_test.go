@@ -26,7 +26,7 @@ var rawFactReaders = map[string]string{
 	"placeOf": "classifier", "repairPlace": "classifier", "liveVerdict": "classifier",
 	"dueVerdict": "classifier", "ourWorkInFlight": "classifier", "passedOn": "classifier",
 	"beganAfter": "classifier", "vanished": "classifier",
-	"comingFor": "classifier", "locate": "classifier", "routeTook": "classifier", "openEntryRepair": "classifier",
+	"locate": "classifier", "routeTook": "classifier", "openEntryRepair": "classifier",
 	// facts no state carries
 	"absentReason":              "where the member sits, for hold prose",
 	"selectReady":               "the owed phase's evidence, for hold prose",

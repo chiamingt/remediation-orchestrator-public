@@ -13,8 +13,6 @@ from pathlib import Path
 import subprocess
 import sys
 
-from python.runfiles import runfiles
-
 from oci_spec import BUNDLE_TYPE, INDEX, SHA256, SLSA_PROVENANCE, STATEMENT_TYPE
 
 # Flags that would sign something other than the managed statement, or not as a
@@ -88,6 +86,9 @@ def bundle_inputs(*, layout, **paths):
 
     Returns the layout directory and a dict of the other keyword names' absolute paths.
     """
+    # Explicit-path publishers do not require a Bazel runfiles tree.
+    from python.runfiles import runfiles
+
     files = runfiles.Create()
     if files is None:
         raise Refused("Bazel runfiles are unavailable")

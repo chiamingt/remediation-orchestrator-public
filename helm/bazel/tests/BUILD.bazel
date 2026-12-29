@@ -91,6 +91,12 @@ nro_charts_with_image_bundle(
     stamp = 0,
 )
 
+nro_charts_with_image_bundle(
+    name = "bundle_flat",
+    image = ":image_index",
+    stamp = 0,
+)
+
 # Pinned to an image with an explicit version that has build metadata and no
 # app_version: its appVersion is that version in tag form.
 nro_helm_package(
@@ -109,7 +115,29 @@ nro_helm_package(
     stamp = 0,
 )
 
+nro_helm_package(
+    name = "relay_flat_package",
+    srcs = ["//charts:remediation_orchestrator_relay_agent_package_srcs"],
+    chart_name = "maestro-relay-agent",
+    chart_root = "charts/remediation-orchestrator-relay-agent",
+    image = ":image_index",
+    stamp = 0,
+)
+
+nro_helm_oci(
+    name = "relay_flat_oci",
+    chart = ":relay_flat_package",
+)
+
+nro_oci_bundle(
+    name = "relay_flat_bundle",
+    charts = [":relay_flat_oci"],
+    image = ":image_index",
+)
+
 PACKAGES = {
+    "RELAY_FLAT": ":relay_flat_package",
+    "APP_FLAT": ":bundle_flat_remediation_orchestrator_package",
     "RELAY": "//charts:remediation_orchestrator_relay_agent_package",
     "RELAY_PINNED": ":relay_pinned_package",
     "APP": "//charts:remediation_orchestrator_package",
@@ -131,6 +159,10 @@ PACKAGES = {
 ]
 
 LAYOUTS = {
+    "RELAY_FLAT_OCI": ":relay_flat_oci",
+    "RELAY_FLAT_BUNDLE": ":relay_flat_bundle",
+    "APP_FLAT_OCI": ":bundle_flat_remediation_orchestrator_oci",
+    "BUNDLE_FLAT": ":bundle_flat",
     "RELAY_OCI": "//charts:remediation_orchestrator_relay_agent_oci",
     "APP_OCI": "//charts:remediation_orchestrator_oci",
     "BOOTSTRAP_OCI": "//charts:remediation_orchestrator_bootstrap_oci",

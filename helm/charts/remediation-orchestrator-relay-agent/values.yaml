@@ -20,6 +20,9 @@ imagePullSecrets: []
 
 replicaCount: 1
 
+nodeSelector: {}
+tolerations: []
+
 service:
   port: 8443
   grpcPort: 9443

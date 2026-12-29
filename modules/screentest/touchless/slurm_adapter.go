@@ -154,9 +154,6 @@ func (a slurmModuleAdapter) GetNodesByIDs(ctx workflow.Context, nodeIDs []string
 // readNodes reads only the fields the wrappers judge; the other Node fields
 // stay zero
 func (a slurmModuleAdapter) readNodes(ctx workflow.Context, nodeFilters slurm.NodeFilters, waitForSync bool) ([]*slurm.Node, error) {
-	if changeVersion(ctx, compactReadsChangeID) == workflow.DefaultVersion {
-		return a.slurm.GetAllNodesPaged(ctx, nodeFilters, waitForSync, slurmReadPageSize)
-	}
 	summaries, err := a.slurm.GetAllNodeSummariesPaged(ctx, nodeFilters, waitForSync, slurmReadPageSize)
 	if err != nil {
 		return nil, err

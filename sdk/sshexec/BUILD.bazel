@@ -18,6 +18,7 @@ go_library(
         "//sdk/shellquote",
         "@com_github_google_uuid//:uuid",
         "@io_temporal_go_sdk//log",
+        "@io_temporal_go_sdk//temporal",
         "@org_golang_x_crypto//ssh",
     ],
 )
@@ -42,6 +43,7 @@ go_test(
     deps = [
         "//integration/sim/sshdockersim",
         "@com_github_neilotoole_slogt//:slogt",
+        "@io_temporal_go_sdk//temporal",
         "@org_golang_x_crypto//ssh",
     ],
 )

@@ -28,13 +28,6 @@ type retestRound struct {
 // SNST discover, gate and judge over it
 func runRetestRound(t *testing.T, cluster *fakeCluster, dict map[string]any, seed func(now time.Time)) retestRound {
 	t.Helper()
-	return runRetestRoundAtVersion(t, cluster, dict, nil, seed)
-}
-
-// runRetestRoundAtVersion pins the no-route-under-repair change's version for
-// the tick; nil leaves the test environment's default, the newest
-func runRetestRoundAtVersion(t *testing.T, cluster *fakeCluster, dict map[string]any, version *workflow.Version, seed func(now time.Time)) retestRound {
-	t.Helper()
 	module := New(cluster.deps())
 	spec, err := module.resolveSpec(dict)
 	if err != nil {
@@ -46,9 +39,6 @@ func runRetestRoundAtVersion(t *testing.T, cluster *fakeCluster, dict map[string
 	}
 	var round retestRound
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-	if version != nil {
-		env.OnGetVersion(repairingHoldsChangeID, workflow.DefaultVersion, 1).Return(*version)
-	}
 	wf := func(ctx workflow.Context) error {
 		seed(workflow.Now(ctx))
 		tick, err := module.beginTick(ctx, spec, liveScope(t), false)

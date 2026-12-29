@@ -4,21 +4,28 @@
 package touchless
 
 import (
-	"slices"
 	"strings"
 	"testing"
 
-	"go.temporal.io/sdk/testsuite"
-	"go.temporal.io/sdk/workflow"
-
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/sharedresultstore"
+	v3 "github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas/3.0.0"
 )
 
 func sharedValidatorTest() suite {
 	return suite{
 		ScriptName: "example.star", WorkflowName: "dispatch",
-		Invocations: validDispatchBuildInput().Invocations,
+		Invocations: []specInvocation{
+			{TestEntryPoint: v3.TestEntryPoint{Reference: "snst-nvssvt:smoke", TestType: "SNST"}},
+			{
+				TestEntryPoint: v3.TestEntryPoint{Reference: "fast-nccl:single_node", TestType: "SNST"},
+				Criteria: []v3.Criterion{{
+					CriterionID: "busbw-floor",
+					MetricName:  "busbw",
+					Operation:   v3.OperationGE,
+					Limit:       600.0,
+				}},
+			},
+		},
 	}
 }
 
@@ -86,61 +93,6 @@ func TestDispatchSuitesKeepIndependentTickSnapshots(t *testing.T) {
 	}
 	if next := read(nextTick, pipeline.PhaseSNST); next.Statuses["registry-a"].NumberOfRuns != 1 {
 		t.Fatalf("next-tick SNST read = %+v; want its own attempt count", next)
-	}
-}
-
-func TestDispatchWorkflowNamingUsesSuiteAndPreservesRecordedNames(t *testing.T) {
-	suites := []string{"SNST", "MNST", "SNST"}
-	run := func(runID string, legacyNaming bool) []startCall {
-		t.Helper()
-		module := &fakeScreentest{declaredLaunchArgs: map[testIdentity][]string{
-			{scriptName: "example.star", workflowName: "dispatch"}: {sharedresultstore.DispatchContractLaunchArg},
-		}}
-		launcher := newScreentestLauncher(module, validBindings())
-		env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-		if legacyNaming {
-			env.OnGetVersion(dispatchWorkflowNamingChangeID, workflow.DefaultVersion, workflow.Version(1)).Return(workflow.DefaultVersion)
-		}
-		env.ExecuteWorkflow(func(ctx workflow.Context) error {
-			workflow.GetInfo(ctx).WorkflowExecution.RunID = runID
-			for _, phase := range suites {
-				test := sharedValidatorTest()
-				if err := launcher.ResolveTest(ctx, pipeline.PhaseType(phase), test); err != nil {
-					return err
-				}
-				req := launchRequest()
-				req.Phase = pipeline.PhaseType(phase)
-				req.TestScriptName, req.TestWorkflowName = test.ScriptName, test.WorkflowName
-				req.Invocations = test.Invocations
-				if _, err := launcher.Launch(ctx, liveScope(t), req); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
-		if err := env.GetWorkflowError(); err != nil {
-			t.Fatalf("workflow: %v", err)
-		}
-		if !slices.Equal(module.resolves, []string{"example.star/dispatch"}) {
-			t.Fatalf("resolved = %v, want the shared validator loaded once", module.resolves)
-		}
-		if len(module.started) != len(suites) {
-			t.Fatalf("started = %d, want %d launch attempts", len(module.started), len(suites))
-		}
-		return module.started
-	}
-	first := run(dispatchTestRunID, false)
-	legacy := run(dispatchTestRunID, true)
-	for i, launch := range first {
-		if launch.PhaseName != suites[i] {
-			t.Errorf("attempt %d phase = %q, want %q", i, launch.PhaseName, suites[i])
-		}
-		if want := liveScope(t).Scope().EntrypointName; launch.WorkflowIDPipelineName != want {
-			t.Errorf("attempt %d workflow ID pipeline = %q, want %q", i, launch.WorkflowIDPipelineName, want)
-		}
-		if legacy[i].WorkflowIDPipelineName != "" {
-			t.Errorf("recorded attempt %d changed its workflow naming", i)
-		}
 	}
 }
 

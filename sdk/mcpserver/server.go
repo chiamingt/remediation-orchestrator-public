@@ -272,6 +272,7 @@ func newStreamableHTTPHandler(o serverOptions) http.Handler {
 	}
 	if o.nodeRegistry != nil {
 		registerTool(server, &toolNames, nodeRegistryLookupTool, handleNodeRegistryLookup(o.nodeRegistry))
+		registerTool(server, &toolNames, nodeRegistryListTool, handleNodeRegistryList(o.nodeRegistry))
 	}
 	if o.nodeEventQuerier != nil {
 		registerTool(server, &toolNames, nodeStatusTool, handleNodeStatus(o.nodeEventQuerier))

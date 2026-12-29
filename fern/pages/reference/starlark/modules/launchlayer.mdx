@@ -1,0 +1,121 @@
+---
+title: "launchlayer"
+---
+
+{/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */}
+
+import { StarlarkMember } from "../../../../components/StarlarkMember";
+import { StarlarkParams } from "../../../../components/StarlarkParams";
+import { StarlarkParam } from "../../../../components/StarlarkParam";
+
+**Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
+
+Inspects compute instances and submits and tracks lifecycle operations. Check the terminal outcome and instance health before treating a node as recovered.
+
+### Prerequisites
+
+- Access to the LaunchLayer Compute API and an authorized SSA client.
+- Operator-managed worker environment settings keyed by NRO tenant UUID.
+
+### Setup
+
+- Enable `[modules.launchlayer]` and configure the worker environment. See the [LaunchLayer guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/launchlayer/README.md).
+
+<Note>
+This module must be enabled in your Remediation Orchestrator config before it is available to scripts.
+</Note>
+
+Inspect LaunchLayer instances and submit or track Compute API lifecycle operations.
+
+## Members
+
+- [get_instance](#get_instance)
+- [get_operation](#get_operation)
+- [resolve_instance](#resolve_instance)
+- [submit_operation](#submit_operation)
+- [wait_for_operation](#wait_for_operation)
+
+## get_instance
+
+<StarlarkMember signature="launchlayer.get_instance(instance_id)">
+Read a LaunchLayer instance and its last health observation.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="instance_id" type="string">LaunchLayer Compute instance ID.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="instance" type="launchlayer.Instance">Compute instance and health.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## get_operation
+
+<StarlarkMember signature="launchlayer.get_operation(instance_id, operation_id)">
+Read an operation by its retry key. NEEDS\_ATTENTION means the provider outcome is unknown.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="instance_id" type="string">LaunchLayer Compute instance ID.</StarlarkParam>
+<StarlarkParam name="operation_id" type="string">Caller-chosen operation ID. Use a new ID for each new operation. Retry a submission with the same instance ID, operation ID, action, and reason.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="operation" type="launchlayer.Operation">Current lifecycle operation state.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## resolve_instance
+
+<StarlarkMember signature="launchlayer.resolve_instance(serial?, machine_id?)">
+Resolve a non-terminated Compute instance in the configured organization by its bare-metal hardware identity.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="serial" type="string" optional>Chassis serial. Supply exactly one hardware identifier.</StarlarkParam>
+<StarlarkParam name="machine_id" type="string" optional>NICo machine ID. Supply exactly one hardware identifier.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="instance" type="launchlayer.Instance">The uniquely matched Compute instance.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## submit_operation
+
+<StarlarkMember signature="launchlayer.submit_operation(instance_id, operation_id, action, reason?)">
+Submit a lifecycle action. Acceptance starts an asynchronous operation. Use get\_operation to check its outcome.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="instance_id" type="string">LaunchLayer Compute instance ID.</StarlarkParam>
+<StarlarkParam name="operation_id" type="string">Caller-chosen operation ID. Use a new ID for each new operation. Retry a submission with the same instance ID, operation ID, action, and reason.</StarlarkParam>
+<StarlarkParam name="action" type="string">RESTART or POWER\_CYCLE. VMs support RESTART only.</StarlarkParam>
+<StarlarkParam name="reason" type="string" optional>Required for POWER\_CYCLE.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="operation" type="launchlayer.Operation">Current lifecycle operation state.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## wait_for_operation
+
+<StarlarkMember signature="launchlayer.wait_for_operation(instance_id, operation_id, timeout?)">
+Poll an existing operation until SUCCEEDED, FAILED, or NEEDS\_ATTENTION. Inspect the returned status before proceeding.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="instance_id" type="string">LaunchLayer Compute instance ID.</StarlarkParam>
+<StarlarkParam name="operation_id" type="string">Caller-chosen operation ID. Use a new ID for each new operation. Retry a submission with the same instance ID, operation ID, action, and reason.</StarlarkParam>
+<StarlarkParam name="timeout" type="string" optional>Total wait budget, including status read retries.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="operation" type="launchlayer.Operation">Current lifecycle operation state.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>

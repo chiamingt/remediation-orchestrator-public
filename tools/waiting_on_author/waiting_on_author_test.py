@@ -26,7 +26,7 @@ def workflow_text() -> str:
     name = ".github/workflows/waiting-on-author.yml"
     # Create() returns None outside Bazel even when the package imports.
     r = runfiles.Create() if runfiles else None
-    path = r.Rlocation(f"_main/{name}") if r else None
+    path = r.Rlocation(os.environ["WORKFLOW"]) if r else None
     return Path(path or Path(__file__).resolve().parents[2] / name).read_text(encoding="utf-8")
 
 

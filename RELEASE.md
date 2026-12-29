@@ -369,12 +369,117 @@ releases must continue from pre-conversion revisions with their original terms.
 Candidate checks use explicit dispatches with `actions: write`, rather than
 relying on workflow-created branch or tag pushes to trigger another workflow.
 
+### Private image and chart publication
+
+**Publish image and charts** runs on each push to `main`. For signed RC tags,
+including backports, **Release** dispatches it on `main` with the exact tag
+and SHA. The publisher verifies the RC signature again on manual retries.
+After the approved, signed GitHub release is published, **Release** dispatches
+the publisher with the stable tag and its commit. Each dispatch starts a separate run. Check that run for the
+result before consuming any of the five artifacts. Candidate checks and
+QA proceed independently.
+
+| Source | Image and chart version |
+| --- | --- |
+| Push to `main` | `0.0.0-main.g<full-commit-sha>` |
+| `vX.Y.Z-rc.N` | `X.Y.Z-rc.N` |
+| `vX.Y.Z` | `X.Y.Z` |
+
+The `0.0.0` release sandbox is excluded. From the selected revision the
+workflow builds `//:flat_registry_bundle` and
+`//:relay_agent_flat_registry_bundle` in the same isolated source checkout and
+Bazel invocation, with the same selected version and source SHA. Older release branches
+must include the packaging changes before cutting a new candidate. Leave
+published tags fixed. The original `//:charts_with_image_bundle` and source
+chart keep their existing names. The existing
+`//:relay_agent_chart_with_image_bundle` and relay source chart also retain their
+names for consumers using separate image and chart prefixes.
+
+All repositories sit directly below the configured private prefix.
+
+| Repository | Contents |
+| --- | --- |
+| `remediation-orchestrator-image` | Linux amd64 and arm64 image index |
+| `remediation-orchestrator` | Server chart |
+| `remediation-orchestrator-bootstrap` | Bootstrap chart |
+| `remediation-orchestrator-relay-agent` | Linux amd64 and arm64 relay agent image index |
+| `maestro-relay-agent` | Relay agent chart |
+
+Use explicit versions. Keep the same Helm release name, namespace and naming
+overrides during upgrades. The server and bootstrap charts record the source SHA
+and pin the server image index digest. Set
+`image.repository` to `<prefix>/remediation-orchestrator-image` and keep the packaged
+digest and empty tag. Version stamping can change the digest between a
+candidate and its promotion.
+
+The relay package records the same source SHA and version and pins the relay
+image index digest. Set its `image.repository` to
+`<prefix>/remediation-orchestrator-relay-agent` and preserve the digest and empty
+tag. The flat relay chart package is renamed to
+`maestro-relay-agent` so its repository cannot collide
+with the relay image. Its `helm.sh/chart` label changes with the package name.
+Standalone installations retain the source chart's default resource names and selectors.
+Keep the Helm release name, namespace and naming overrides during upgrades and
+update chart dependencies and label-based rules. The relay remains a separate
+installation, disabled by default and absent from the server Helmfile stack.
+
+For a dependency, Helm uses its alias or, without an alias, its package name.
+Keep existing dependency aliases. When switching an unaliased dependency from
+the source chart to the published package, set its alias to
+`remediation-orchestrator-relay-agent` to preserve the parent values key,
+resource names and selectors.
+
+Both components participate in one all-destination preflight. A pre-existing
+conflict or unreadable destination blocks every copy, including conflicts in
+the relay artifacts. This keeps a version from starting publication with a
+known inconsistent destination. Copies are sequential and are not atomic:
+a later failure can leave a partial release. Retrying the same build skips
+matching digests and completes missing artifacts. This couples publication
+readiness while preserving independent installation and upgrades.
+
+Before transferring tag ownership, coordinate with existing publishers. The
+workflow queue serializes its own runs and cannot lock an independent registry
+writer. Assign one writer to each repository and version; leave existing tags
+fixed. Verify downstream references and the renamed chart before switching
+publishers.
+
+Before enabling publication, restrict the `dsx-publish` environment to the
+`main` branch, secure creation and updates of release refs, and verify that
+each job gets an isolated, disposable runner. Set the environment secrets
+`NVCR_REGISTRY` (the private `nvcr.io/<org>/<team>` prefix) and `NGC_API_KEY`
+(the publisher service key). Keep both out of repository secrets and PR jobs.
+Keep all five repositories private and restrict other writers. The workflow
+records the source, version and digests in the run log.
+
+The runtime base is shared by the server and relay agent. Publication records
+source SHA, selected version, bundle roots and artifact digests. Each chart's
+metadata binds its source and version to its exact image index digest; both
+platform manifests are verified after copying. Preserve a restricted release
+record of those references, index and child manifest digests, chart manifest
+digests and build run before release use. Register and scan the final artifacts,
+including both image platforms and the OCI chart, with private scanner access.
+A successful push alone establishes neither scan coverage nor release approval.
+
+The bundle statement is unsigned build metadata. This workflow does not produce
+release signatures, SBOMs or third-party notices. Confirm the applicable runtime
+and dependency redistribution approvals, shipped notices and corresponding
+source obligations, vulnerability scan results, signed SBOM and artifact
+signing requirements before distribution. Keep that release evidence private
+where it includes private registry references. These obligations are separate
+from publishing and do not add a deployment step.
+
 ### Retry and Recovery
 
 Candidate checks and stable draft preparation share a job queue. Stable release
 runs also queue through publication. RC checks can continue while a stable draft
 waits for review.
 
+- Rerun a failed **Publish image and charts** run for its original commit.
+  For a missed release dispatch, run it on `main` with the existing `tag` and
+  its full commit `sha`. This also works after GitHub release publication.
+  The publisher checks all destinations first, skips matching digests and
+  refuses conflicts. After a partial failure, verify all five references
+  before use. Stop on a digest mismatch and investigate the original build.
 - Run **Release** from the default branch with an existing RC `tag` to verify
   its signature and retry candidate checks. A retry may start additional CI runs
   for the same tag.

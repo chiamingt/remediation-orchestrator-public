@@ -150,3 +150,19 @@ jobs:
           NOTES_SHA256: ${{ needs.prepare.outputs.notes_sha256 }}
           MANIFEST_SHA256: ${{ needs.prepare.outputs.manifest_sha256 }}
         run: python3 .github/scripts/release.py publish
+
+  publish-registry:
+    needs: publish
+    if: github.event.workflow_run.head_branch != 'v0.0.0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Dispatch stable publication on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.workflow_run.head_branch }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: gh workflow run dsx-publish.yml --repo "$GITHUB_REPOSITORY" --ref main -f tag="$TAG" -f sha="$SHA"

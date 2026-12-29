@@ -1818,20 +1818,7 @@ func TestNodesInRolesMapsFreshnessToTheSlurmRead(t *testing.T) {
 
 func TestSlurmAdapterResyncsOnlyForAFreshRead(t *testing.T) {
 	t.Parallel()
-	if !resyncFor(placementFresh) || !resyncFor(placementFreshEveryRead) || resyncFor(placementRecent) {
+	if !resyncFor(placementFresh) || resyncFor(placementRecent) {
 		t.Errorf("resyncFor(fresh) = %v, resyncFor(recent) = %v, want true and false", resyncFor(placementFresh), resyncFor(placementRecent))
-	}
-}
-
-// a tick recorded before change-driven sync waited on both reads of one call
-func TestNodesInRolesDefaultVersionWaitsOnEveryRead(t *testing.T) {
-	t.Parallel()
-	slurmFake := &fakeSlurm{nodesByResv: map[string][]string{"resv_screening": {"n1"}}, listed: map[string][]string{}}
-	placement := testPlacement(t, slurmFake, scopedToAll())
-	if _, err := placement.NodesInRoles(nil, []string{"screening"}, []string{"n2"}, placementFreshEveryRead); err != nil {
-		t.Fatal(err)
-	}
-	if want := []placementFreshness{placementFreshEveryRead, placementFreshEveryRead}; !slices.Equal(slurmFake.freshnesses, want) {
-		t.Errorf("slurm read freshness = %v, want %v", slurmFake.freshnesses, want)
 	}
 }

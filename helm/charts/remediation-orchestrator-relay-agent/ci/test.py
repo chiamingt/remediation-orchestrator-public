@@ -86,6 +86,20 @@ def test_agent_image_and_existing_flag_environment_contract():
     check.eq([p["port"] for p in service["spec"]["ports"]], [8443, 9443, 9090])
 
 
+def test_optional_worker_scheduling():
+    pod = one(helm(), "Deployment")["spec"]["template"]["spec"]
+    check.false("nodeSelector" in pod)
+    check.false("tolerations" in pod)
+
+    scheduling = {
+        "nodeSelector": {"example.com/role": "relay"},
+        "tolerations": [{"key": "example.com/role", "operator": "Equal", "value": "relay", "effect": "NoSchedule"}],
+    }
+    pod = one(helm(scheduling), "Deployment")["spec"]["template"]["spec"]
+    check.eq(pod["nodeSelector"], scheduling["nodeSelector"])
+    check.eq(pod["tolerations"], scheduling["tolerations"])
+
+
 def test_explicit_image_tag_or_digest():
     check.eq(container(helm({"image": {"tag": 123}}))["image"], "agent:123")
     digest = "sha256:" + "a" * 64

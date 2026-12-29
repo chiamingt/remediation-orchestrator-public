@@ -1765,35 +1765,33 @@ require_approval = false`),
 // TestAgentWorkflow_LoadToolsFromHelper verifies that an agent can use tool
 // functions loaded from a separate helper script via load().
 func TestAgentWorkflow_LoadToolsFromHelper(t *testing.T) {
-	llmConfig := liveLLMConfig(t)
-
-	log := slogt.New(t)
-	log.Info("Starting agent load() integration test")
+	llmSim, err := llmsim.NewLLMSimulator([]string{
+		"Check health.\n\n```starlark\ncompute_health_score()\n```",
+		"Decide.\n\n```starlark\nchoose(\"HEALTHY\", \"Score is acceptable\")\n```",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = llmSim.Start(t); err != nil {
+		t.Fatal(err)
+	}
+	defer llmSim.Stop()
 
 	env := NewTestEnvironment(t,
 		WithModuleConfig("testing", ""),
 		WithModuleConfig("history", ""),
-		WithModuleConfig("llm", llmConfig),
+		WithModuleConfig("llm", llmSim.GetModuleConfig()),
 		WithModuleConfig("agent", `
 max_iterations = 5
 require_approval = false`),
 		WithModuleConfig("signalstore", ""),
 	)
 
-	// Upload both scripts via batch API.
-	applied, errs, batchErr := env.AddScriptsBatch(map[string]string{
+	if err = env.SeedScripts(map[string]string{
 		"math_tools.star": `
-def compute_health_score(cpu, mem):
-    '''Compute a health score from CPU and memory usage.
-
-    Args:
-        cpu: int, CPU usage percentage
-        mem: int, memory usage percentage
-
-    Returns:
-        int: health score (0-100, higher is better)
-    '''
-    return 100 - ((cpu + mem) / 2)
+def compute_health_score():
+    '''Compute the server's health score.'''
+    return 100 - (param("metrics", "cpu") + param("metrics", "memory")) // 2
 `,
 		"agent_load_test.star": `
 load("math_tools.star", "compute_health_score")
@@ -1804,39 +1802,24 @@ def main_fn():
     Returns:
         any: workflow result.
     """
-    tools = [compute_health_score]
-
-    problem_prompt = """A server reports CPU=30 and Memory=40.
-    Use the compute_health_score tool to check the health, then decide."""
-
-    choices = {
-        "HEALTHY": "Node is healthy - score is acceptable",
-        "UNHEALTHY": "Node needs attention - score is too low",
-    }
-
-    tool_params = {}
-
-    result = agent.execute(problem_prompt, choices, tools, tool_params)
-    print("Agent chose: " + result.choice)
+    result = agent.execute(
+        "Compute the health score and decide whether the server is healthy.",
+        {"HEALTHY": "Score is acceptable", "UNHEALTHY": "Score is too low"},
+        [compute_health_score],
+        {"metrics": {"cpu": 30, "memory": 40}},
+    )
+    testing.assert(result.choice, "HEALTHY")
+    testing.assert(result.total_errors, 0)
     return result
 
 register_workflow(main_fn)
 `,
-	})
-	if batchErr != nil {
-		t.Fatalf("batch upload failed: %v (applied=%v, errors=%v)", batchErr, applied, errs)
-	}
-	if len(applied) != 2 {
-		t.Fatalf("expected 2 scripts applied, got %d (applied=%v, errors=%v)", len(applied), applied, errs)
+	}); err != nil {
+		t.Fatal(err)
 	}
 
 	wfRun := env.RunWorkflow("agent_load_test.star", "main_fn", nil)
-
-	var result interface{}
-	if err := wfRun.Get(t.Context(), &result); err != nil {
+	if err = wfRun.Get(t.Context(), nil); err != nil {
 		t.Fatalf("Agent workflow with loaded tools failed: %v", err)
 	}
-
-	env.DebugWorkflow(wfRun)
-	log.Info("Agent workflow with load() completed successfully", "result", result)
 }

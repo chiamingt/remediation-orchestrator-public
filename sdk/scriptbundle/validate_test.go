@@ -227,18 +227,24 @@ func TestValidate_RequiresCompleteLoadClosure(t *testing.T) {
 }
 
 func TestValidate_RejectsLoadCycle(t *testing.T) {
-	_, err := Validate(context.Background(), validPayload(
-		ScriptBundleFile{
-			Path:    "scripts/one.star",
-			Content: "load(\"two.star\", \"two\")\none = two\n",
-		},
-		ScriptBundleFile{
-			Path:    "scripts/two.star",
-			Content: "load(\"one.star\", \"one\")\ntwo = one\n",
-		},
-	))
-	if err == nil || !strings.Contains(err.Error(), "contains a cycle") {
-		t.Fatalf("Validate() error = %v, want cycle error", err)
+	for _, tc := range []struct {
+		name  string
+		files []ScriptBundleFile
+	}{
+		{"self", []ScriptBundleFile{
+			{Path: "scripts/one.star", Content: "load(\"one.star\", \"one\")\n"},
+		}},
+		{"mutual", []ScriptBundleFile{
+			{Path: "scripts/one.star", Content: "load(\"two.star\", \"two\")\none = two\n"},
+			{Path: "scripts/two.star", Content: "load(\"one.star\", \"one\")\ntwo = one\n"},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Validate(t.Context(), validPayload(tc.files...))
+			if err == nil || !strings.Contains(err.Error(), "contains a cycle") {
+				t.Fatalf("Validate() error = %v, want cycle error", err)
+			}
+		})
 	}
 }
 

@@ -123,7 +123,7 @@ def nogo_config(name, out, prefix = "", default = {}, override = {}):
     # adding to them, so every analyzer carries the shared patterns itself.
     shared = _merge(module_default, default)
     config = {}
-    for analyzer in ["_base", "constructorcheck", "ruleguard", "workflowstartcheck"]:
+    for analyzer in ["_base", "SA1019", "constructorcheck", "ruleguard", "workflowstartcheck"]:
         config[analyzer] = _merge(_merge(shared, module_override.get(analyzer, {})), override.get(analyzer, {}))
     write_file(
         name = name,

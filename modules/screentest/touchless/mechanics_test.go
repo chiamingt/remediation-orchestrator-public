@@ -11,10 +11,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"go.temporal.io/sdk/temporal"
-	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/history"
@@ -23,7 +21,7 @@ import (
 
 // runActions adapts run for tests that assert on the performed list alone
 func (e *executor) runActions(ctx workflow.Context, pipelineRunID int64, actions []PlannedAction) ([]PlannedAction, error) {
-	report, err := e.run(ctx, pipeline.ResolvedScope{}, pipelineRunID, actions, &launchPacing{})
+	report, err := e.run(ctx, pipeline.ResolvedScope{}, pipelineRunID, actions)
 	return report.Performed, err
 }
 
@@ -279,23 +277,6 @@ func TestExecutorBatchesRecordRows(t *testing.T) {
 	}
 }
 
-func TestLaunchDispatchesSuiteToNodes(t *testing.T) {
-	cluster := newFakeCluster()
-	e := newExecutor(cluster.deps())
-
-	_, err := e.runActions(nil, 1, []PlannedAction{{
-		Kind:           ActionLaunch,
-		Nodes:          []NodeRef{{DatacenterNodeID: "d-n1", Hostname: "n1"}, {DatacenterNodeID: "d-n2", Hostname: "n2"}},
-		TestScriptName: "st", TestWorkflowName: "mnst", Group: "d1", Phase: pipeline.PhaseMNST, RunTags: []string{"MNST"}, MinLaunchable: 2,
-	}})
-	if err != nil {
-		t.Fatalf("run: %v", err)
-	}
-	if !reflect.DeepEqual(cluster.calls, []string{"launch:n1,n2:st/mnst"}) {
-		t.Errorf("calls = %v", cluster.calls)
-	}
-}
-
 func discoveryPhase() phaseSpec {
 	return phaseSpec{Name: pipeline.PhaseSNST, Role: "screening", GroupingUnit: groupingUnitNode}
 }
@@ -426,7 +407,7 @@ func TestNvl72SliceFromDiscoveryToRouting(t *testing.T) {
 		actions = append(actions, routed.actions...)
 	}
 
-	if _, err := newExecutor(cluster.deps()).run(nil, liveScope(t), 1, actions, &launchPacing{}); err != nil {
+	if _, err := newExecutor(cluster.deps()).run(nil, liveScope(t), 1, actions); err != nil {
 		t.Fatalf("run: %v", err)
 	}
 
@@ -542,81 +523,6 @@ func TestLaunchRequestFieldDecisionIsExplicit(t *testing.T) {
 	}
 }
 
-func TestExecutorRelaysDispatchInputsToLauncher(t *testing.T) {
-	cluster := newFakeCluster()
-	input := validDispatchBuildInput()
-	action := newLaunchAction(pipeline.PhaseSNST, groupingUnitNode, input.Nodes,
-		"screen.star", "screen_contract_dispatch_phase",
-		"rack-a", 1, 0, nil, nil, input.Invocations)
-	action.FrameworkName = "sample-framework"
-	if _, err := newExecutor(cluster.deps()).run(nil, liveScope(t), 42, []PlannedAction{action}, &launchPacing{}); err != nil {
-		t.Fatalf("run: %v", err)
-	}
-	if len(cluster.launchRequests) != 1 {
-		t.Fatalf("launch requests = %d, want 1", len(cluster.launchRequests))
-	}
-	req := cluster.launchRequests[0]
-	if req.FrameworkName != action.FrameworkName || req.Phase != action.Phase || !reflect.DeepEqual(req.Invocations, action.Invocations) {
-		t.Errorf("launch request = %+v, want phase and invocations from the action", req)
-	}
-}
-
-func TestExecutorContinuesPastRefusedLaunches(t *testing.T) {
-	fake := newFakeCluster()
-	fake.refuseLaunches = true
-	first := newLaunchAction("SNST", groupingUnitNode, []NodeRef{{Hostname: "n1", DatacenterNodeID: "d1"}}, "st", "snst", "n1", 1, 0, nil, nil, nil)
-	second := newLaunchAction("SNST", groupingUnitNode, []NodeRef{{Hostname: "n2", DatacenterNodeID: "d2"}}, "st", "snst", "n2", 1, 0, nil, nil, nil)
-
-	report, err := newExecutor(fake.deps()).run(nil, liveScope(t), 1, []PlannedAction{first, second}, &launchPacing{})
-	if err != nil {
-		t.Fatalf("run: %v", err)
-	}
-	if len(report.Launches) != 2 || !report.Launches[0].Outcome.IsRefused || !report.Launches[1].Outcome.IsRefused {
-		t.Fatalf("launches = %+v, want both outcomes reported: a refusal never stops the batch", report.Launches)
-	}
-	if len(report.Performed) != 0 {
-		t.Errorf("performed = %+v, want none: a refused launch is not an effect", report.Performed)
-	}
-	// the partition holds over refusals: nothing happened to the nodes, so
-	// both actions land in Skipped and nowhere else
-	if len(report.Skipped) != 2 || len(report.Failed) != 0 {
-		t.Errorf("skipped = %+v failed = %+v, want both refused actions skipped and none failed", report.Skipped, report.Failed)
-	}
-}
-
-// the executor is the only producer of launchReport.Failure: a broken
-// dispatch must reach the receipt planner, not just the error return
-func TestExecutorReportsFailedLaunches(t *testing.T) {
-	fake := newFakeCluster()
-	fake.launchErr = errBoom
-	action := newLaunchAction("SNST", groupingUnitNode, []NodeRef{{Hostname: "n1", DatacenterNodeID: "d1"}}, "st", "snst", "n1", 1, 0, nil, nil, nil)
-
-	report, err := newExecutor(fake.deps()).run(nil, liveScope(t), 1, []PlannedAction{action}, &launchPacing{})
-	if err == nil {
-		t.Fatal("a broken dispatch did not stop the batch")
-	}
-	if len(report.Launches) != 1 || report.Launches[0].Failure == nil {
-		t.Fatalf("launches = %+v, want the failed dispatch reported with its cause", report.Launches)
-	}
-	receipts, receiptErr := planLaunchReceipts(report.Launches)
-	if receiptErr != nil || len(receipts) != 1 || receipts[0].TransitionType != pipeline.NodeTransitionPhaseErrored {
-		t.Errorf("receipts = %+v (%v), want the failure receipted PHASE_ERRORED end to end", receipts, receiptErr)
-	}
-}
-
-func TestExecutorRefusesOutcomelessLaunch(t *testing.T) {
-	fake := newFakeCluster()
-	fake.outcomelessLaunches = true
-	action := newLaunchAction("SNST", groupingUnitNode, []NodeRef{{Hostname: "n1", DatacenterNodeID: "d1"}}, "st", "snst", "n1", 1, 0, nil, nil, nil)
-	report, err := newExecutor(fake.deps()).run(nil, liveScope(t), 1, []PlannedAction{action}, &launchPacing{})
-	if err == nil {
-		t.Fatal("a nil outcome with nil error was performed on trust")
-	}
-	if len(report.Launches) != 1 || report.Launches[0].Failure == nil {
-		t.Errorf("launches = %+v, want the wrapper bug reported as a failed dispatch", report.Launches)
-	}
-}
-
 // a failure's receipt must say what never ran, not just what stopped: the
 // engine's roll-up and next tick's replan both read it
 func TestExecutorReportsSkippedActions(t *testing.T) {
@@ -626,7 +532,7 @@ func TestExecutorReportsSkippedActions(t *testing.T) {
 	observed := newRecordAction("SNST", []NodeRef{node}, pipeline.NodeTransitionPhaseFailed, pipeline.PhaseStatusFailed, pipeline.ReasonCodeNone, "failed SNST")
 	move := newMoveAction("SNST", []NodeRef{node}, "breakfix", "failed SNST")
 	resume := PlannedAction{Kind: ActionResume, Phase: "SNST", Nodes: []NodeRef{node}, Reason: "stale quiesce"}
-	report, err := newExecutor(cluster.deps()).run(nil, liveScope(t), 1, []PlannedAction{observed, move, resume}, &launchPacing{})
+	report, err := newExecutor(cluster.deps()).run(nil, liveScope(t), 1, []PlannedAction{observed, move, resume})
 	var failed *actionFailure
 	if !errors.As(err, &failed) || failed.action.Kind != ActionMove {
 		t.Fatalf("err = %v, want the move named as the failed action", err)
@@ -642,63 +548,6 @@ func TestExecutorReportsSkippedActions(t *testing.T) {
 	}
 }
 
-// pacing belongs to the caller's loop, not to one pass: shared state must
-// pace a later pass's first launch, and a records-only pass sharing it must
-// pass it through unchanged — otherwise per-group isolation batches would
-// hand every group's first launch a free ride past the stagger
-func TestExecutorPacesLaunchesAcrossSharedPasses(t *testing.T) {
-	cluster := newFakeCluster()
-	e := newExecutor(cluster.deps())
-	launch := func(hostname string) []PlannedAction {
-		return []PlannedAction{newLaunchAction(pipeline.PhaseSNST, groupingUnitNode,
-			[]NodeRef{{Hostname: hostname, DatacenterNodeID: "d-" + hostname}}, "st", "snst", hostname, 1, 30, nil, nil, nil)}
-	}
-	receipt := []PlannedAction{newRecordAction(pipeline.PhaseSNST,
-		[]NodeRef{{DatacenterNodeID: "d-n1", Hostname: "n1"}},
-		pipeline.NodeTransitionPhaseStarted, pipeline.PhaseStatusInProgress, pipeline.ReasonCodeNone, "launched snst")}
-
-	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-	testWf := func(ctx workflow.Context) error {
-		start := workflow.Now(ctx)
-		pacing := &launchPacing{}
-		for _, pass := range [][]PlannedAction{launch("n1"), receipt, launch("n2")} {
-			if _, err := e.run(ctx, pipeline.ResolvedScope{}, 1, pass, pacing); err != nil {
-				return err
-			}
-		}
-		if len(cluster.launchTimes) != 2 {
-			return fmt.Errorf("launch times = %v, want both dispatches clocked", cluster.launchTimes)
-		}
-		if got := cluster.launchTimes[0].Sub(start); got != 0 {
-			return fmt.Errorf("first launch waited %v, want the tick's first launch unpaced", got)
-		}
-		if got := cluster.launchTimes[1].Sub(cluster.launchTimes[0]); got != 30*time.Second {
-			return fmt.Errorf("second launch paced %v after the first, want exactly the 30s stagger", got)
-		}
-		return nil
-	}
-	env.RegisterWorkflow(testWf)
-	env.ExecuteWorkflow(testWf)
-	if err := env.GetWorkflowError(); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// a pass with no pacing state is a caller that never decided whose spacing
-// it shares; it must fail closed before any effect
-func TestExecutorRefusesPassWithoutPacing(t *testing.T) {
-	cluster := newFakeCluster()
-	e := newExecutor(cluster.deps())
-	_, err := e.run(nil, pipeline.ResolvedScope{}, 1, []PlannedAction{newMoveAction(pipeline.PhaseSNST,
-		[]NodeRef{{DatacenterNodeID: "d-n1", Hostname: "n1"}}, "breakfix", "failed SNST")}, nil)
-	if err == nil || !strings.Contains(err.Error(), "pacing") {
-		t.Errorf("pacing-less pass = %v, want a refusal naming the missing pacing state", err)
-	}
-	if len(cluster.calls) != 0 {
-		t.Errorf("the world was touched despite the refused pass: %v", cluster.calls)
-	}
-}
-
 // a failed flush may have partially landed its rows, so its records report
 // failed — never skipped — while the actions behind the flush stay skipped
 func TestExecutorFlushFailurePartitionsFailedFromSkipped(t *testing.T) {
@@ -709,7 +558,7 @@ func TestExecutorFlushFailurePartitionsFailedFromSkipped(t *testing.T) {
 	move := newMoveAction("SNST", []NodeRef{node}, "breakfix", "failed SNST")
 	resume := newResumeAction("SNST", []NodeRef{node}, "stale quiesce")
 
-	report, err := newExecutor(cluster.deps()).run(nil, liveScope(t), 1, []PlannedAction{record, move, resume}, &launchPacing{})
+	report, err := newExecutor(cluster.deps()).run(nil, liveScope(t), 1, []PlannedAction{record, move, resume})
 	if !errors.Is(err, errBoom) {
 		t.Fatalf("err = %v, want the flush failure propagated", err)
 	}
@@ -724,7 +573,7 @@ func TestExecutorFlushFailurePartitionsFailedFromSkipped(t *testing.T) {
 	}
 
 	// the final flush has nothing after it: its records fail, nothing skips
-	report, err = newExecutor(cluster.deps()).run(nil, liveScope(t), 1, []PlannedAction{record}, &launchPacing{})
+	report, err = newExecutor(cluster.deps()).run(nil, liveScope(t), 1, []PlannedAction{record})
 	if !errors.Is(err, errBoom) {
 		t.Fatalf("err = %v, want the final flush failure propagated", err)
 	}
@@ -742,37 +591,12 @@ func TestExecutorPreflightRejectionSkipsWholePlan(t *testing.T) {
 		newMoveAction("SNST", []NodeRef{node}, "breakfix", "failed SNST"),
 		{Kind: "REBOOT", Nodes: []NodeRef{node}},
 	}
-	report, err := newExecutor(cluster.deps()).run(nil, liveScope(t), 1, malformed, &launchPacing{})
+	report, err := newExecutor(cluster.deps()).run(nil, liveScope(t), 1, malformed)
 	if err == nil {
 		t.Fatal("a malformed plan ran")
 	}
 	if len(report.Skipped) != 2 || len(report.Failed) != 0 || len(report.Performed) != 0 {
 		t.Errorf("report = %+v, want the whole plan skipped and nothing else claimed", report)
-	}
-}
-
-// the partition survives error exits: a refusal skipped mid-pass must not be
-// clobbered when a later action's failure skips the batch remainder
-func TestExecutorErrorExitKeepsRefusalPartition(t *testing.T) {
-	fake := newFakeCluster()
-	fake.refuseLaunches = true
-	fake.moveErr = errBoom
-	refused := newLaunchAction("SNST", groupingUnitNode, []NodeRef{{Hostname: "n1", DatacenterNodeID: "d1"}}, "st", "snst", "n1", 1, 0, nil, nil, nil)
-	failing := newMoveAction("SNST", []NodeRef{{Hostname: "n2", DatacenterNodeID: "d2"}}, "breakfix", "failed SNST")
-	never := newResumeAction("SNST", []NodeRef{{Hostname: "n3", DatacenterNodeID: "d3"}}, "lift")
-
-	report, err := newExecutor(fake.deps()).run(nil, liveScope(t), 1, []PlannedAction{refused, failing, never}, &launchPacing{})
-	if err == nil {
-		t.Fatal("a failed move did not stop the batch")
-	}
-	if len(report.Failed) != 1 || report.Failed[0].action.Kind != ActionMove {
-		t.Fatalf("failed = %+v, want exactly the broken move", report.Failed)
-	}
-	if len(report.Skipped) != 2 || report.Skipped[0].Kind != ActionLaunch || report.Skipped[1].Kind != ActionResume {
-		t.Errorf("skipped = %+v, want the earlier refusal kept beside the never-attempted successor", report.Skipped)
-	}
-	if len(report.Performed) != 0 {
-		t.Errorf("performed = %+v, want none", report.Performed)
 	}
 }
 
@@ -878,7 +702,7 @@ func TestExecutorPerformsResetPhaseTest(t *testing.T) {
 	e := newExecutor(cluster.deps())
 	nodes := []NodeRef{{DatacenterNodeID: "d-n1", Hostname: "n1"}, {DatacenterNodeID: "d-n2", Hostname: "n2"}}
 	action := newResetPhaseTestAction(pipeline.PhaseSNST, groupingUnitDomain, nodes, suite{ScriptName: "st", WorkflowName: "snst"})
-	if _, err := e.run(nil, liveScope(t), 1, []PlannedAction{action}, &launchPacing{}); err != nil {
+	if _, err := e.run(nil, liveScope(t), 1, []PlannedAction{action}); err != nil {
 		t.Fatalf("run: %v", err)
 	}
 	if len(cluster.resetCalls) != 1 || len(cluster.resetScopes) != 1 {

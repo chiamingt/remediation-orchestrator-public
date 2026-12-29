@@ -2037,7 +2037,7 @@ func TestStarlarkLoad(t *testing.T) {
 
 	t.Run("DirectDeps", func(t *testing.T) {
 		t.Parallel()
-		applied, errs, err := env.AddScriptsBatch(map[string]string{
+		if err := env.SeedScripts(map[string]string{
 			"helper.star": `
 GREETING = "hello from helper"
 
@@ -2069,12 +2069,8 @@ def main():
 
 register_workflow(main)
 `,
-		})
-		if err != nil {
-			t.Fatalf("batch upload failed: %v (applied=%v, errors=%v)", err, applied, errs)
-		}
-		if len(applied) != 2 {
-			t.Fatalf("expected 2 scripts applied, got %d (applied=%v, errors=%v)", len(applied), applied, errs)
+		}); err != nil {
+			t.Fatal(err)
 		}
 
 		workflowRun := env.RunWorkflow("load_test.star", "main", nil)
@@ -2085,7 +2081,7 @@ register_workflow(main)
 
 	t.Run("TransitiveDeps", func(t *testing.T) {
 		t.Parallel()
-		applied, errs, err := env.AddScriptsBatch(map[string]string{
+		if err := env.SeedScripts(map[string]string{
 			"base.star": `
 BASE_VALUE = 100
 `,
@@ -2108,12 +2104,8 @@ def main():
 
 register_workflow(main)
 `,
-		})
-		if err != nil {
-			t.Fatalf("batch upload failed: %v (applied=%v, errors=%v)", err, applied, errs)
-		}
-		if len(applied) != 3 {
-			t.Fatalf("expected 3 scripts applied, got %d (applied=%v, errors=%v)", len(applied), applied, errs)
+		}); err != nil {
+			t.Fatal(err)
 		}
 
 		workflowRun := env.RunWorkflow("transitive_test.star", "main", nil)

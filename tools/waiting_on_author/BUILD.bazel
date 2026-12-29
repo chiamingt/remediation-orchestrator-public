@@ -11,6 +11,8 @@ py_test(
         "waiting_on_author_test.py",
     ],
     data = ["//:.github/workflows/waiting-on-author.yml"],
+    # The runfile path names this repository, which is not _main when another module depends on it.
+    env = {"WORKFLOW": "$(rlocationpath //:.github/workflows/waiting-on-author.yml)"},
     main = "waiting_on_author_test.py",
     deps = ["@rules_python//python/runfiles"],
 )

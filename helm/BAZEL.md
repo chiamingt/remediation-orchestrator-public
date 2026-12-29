@@ -130,6 +130,7 @@ The application source root depends on `nro_helm` through a `local_path_override
 | Label | Purpose |
 | --- | --- |
 | `//:charts_with_image_bundle` | The image bundle: both NRO charts with `image.digest` preset to the bundled image |
+| `//:flat_registry_bundle` | Private publication bundle with the same image pins and source chart names |
 | `//:charts_with_image_bundle_attest` | The signing target; `bazel run` signs the bundle's provenance |
 | `//:charts_with_image_bundle_publish` | The publish target; `bazel run` pushes the image and both charts, optionally signing first |
 | `//:relay_agent_chart_with_image_bundle` | The relay chart pinned to the bundled `//cmd/agent:agent.image.index`, separate from the server image |

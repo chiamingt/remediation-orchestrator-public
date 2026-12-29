@@ -1125,7 +1125,7 @@ def committed_config() -> Path:
     try:
         from python.runfiles import runfiles
 
-        path = runfiles.Create().Rlocation("_main/.github/sla.toml")
+        path = runfiles.Create().Rlocation(os.environ["SLA_CONFIG"])
     except ImportError:
         path = None
     return Path(path or Path(__file__).resolve().parents[2] / ".github" / "sla.toml")

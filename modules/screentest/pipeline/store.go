@@ -1021,7 +1021,7 @@ func ApplyNodeTransition(ctx context.Context, db txBeginner, transitionArgs Node
 			transitionArgs.PipelineRunID, transitionArgs.DatacenterNodeID, err)
 	}
 	// A blank scope can only come from a malformed screentest_pipeline_runs row --
-	// never a legitimate uncataloged pipeline -- so it must be rejected explicitly.
+	// never a legitimate pipeline -- so it must be rejected explicitly.
 	if scopeErr := scope.Validate(); scopeErr != nil {
 		return nil, nil, fmt.Errorf("apply node transition (pipeline_run_id=%d, datacenter_node_id=%s): %w",
 			transitionArgs.PipelineRunID, transitionArgs.DatacenterNodeID, scopeErr)

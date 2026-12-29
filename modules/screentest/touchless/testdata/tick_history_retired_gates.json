@@ -1,0 +1,2116 @@
+{
+    "events": [
+        {
+            "eventId": "1",
+            "eventTime": "2026-12-16T18:12:45.051148Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_EXECUTION_STARTED",
+            "taskId": "1048587",
+            "workflowExecutionStartedEventAttributes": {
+                "workflowType": {
+                    "name": "touchless_tick_replay"
+                },
+                "taskQueue": {
+                    "name": "touchless-tick-replay-tick_history.json",
+                    "kind": "TASK_QUEUE_KIND_NORMAL"
+                },
+                "workflowExecutionTimeout": "0s",
+                "workflowRunTimeout": "0s",
+                "workflowTaskTimeout": "10s",
+                "originalExecutionRunId": "01a2800e-857b-7242-9000-bc8d446a8256",
+                "identity": "touchless-tick-replay",
+                "firstExecutionRunId": "01a2800e-857b-7242-9000-bc8d446a8256",
+                "attempt": 1,
+                "firstWorkflowTaskBackoff": "0s",
+                "header": {},
+                "workflowId": "touchless-tick-replay"
+            }
+        },
+        {
+            "eventId": "2",
+            "eventTime": "2026-12-16T18:12:45.051186Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+            "taskId": "1048588",
+            "workflowTaskScheduledEventAttributes": {
+                "taskQueue": {
+                    "name": "touchless-tick-replay-tick_history.json",
+                    "kind": "TASK_QUEUE_KIND_NORMAL"
+                },
+                "startToCloseTimeout": "10s",
+                "attempt": 1
+            }
+        },
+        {
+            "eventId": "3",
+            "eventTime": "2026-12-16T18:12:45.060379Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+            "taskId": "1048593",
+            "workflowTaskStartedEventAttributes": {
+                "scheduledEventId": "2",
+                "identity": "touchless-tick-replay",
+                "requestId": "9ffc4dae-7431-4148-a343-3a78dbeb553c",
+                "historySizeBytes": "314",
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                }
+            }
+        },
+        {
+            "eventId": "4",
+            "eventTime": "2026-12-16T18:12:45.063397Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+            "taskId": "1048598",
+            "workflowTaskCompletedEventAttributes": {
+                "scheduledEventId": "2",
+                "startedEventId": "3",
+                "identity": "touchless-tick-replay",
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                },
+                "sdkMetadata": {
+                    "langUsedFlags": [3, 1],
+                    "sdkName": "temporal-go",
+                    "sdkVersion": "1.50.0"
+                },
+                "meteringMetadata": {}
+            }
+        },
+        {
+            "eventId": "5",
+            "eventTime": "2026-12-16T18:12:45.063486Z",
+            "eventType": "EVENT_TYPE_MARKER_RECORDED",
+            "taskId": "1048599",
+            "markerRecordedEventAttributes": {
+                "markerName": "Version",
+                "details": {
+                    "change-id": {
+                        "payloads": [
+                            {
+                                "metadata": {
+                                    "encoding": "anNvbi9wbGFpbg=="
+                                },
+                                "data": "InRvdWNobGVzc19waXBlbGluZV9yZWdpc3RyYXRpb24i"
+                            }
+                        ]
+                    },
+                    "version": {
+                        "payloads": [
+                            {
+                                "metadata": {
+                                    "encoding": "anNvbi9wbGFpbg=="
+                                },
+                                "data": "MQ=="
+                            }
+                        ]
+                    }
+                },
+                "workflowTaskCompletedEventId": "4"
+            }
+        },
+        {
+            "eventId": "6",
+            "eventTime": "2026-12-16T18:12:45.063628Z",
+            "eventType": "EVENT_TYPE_UPSERT_WORKFLOW_SEARCH_ATTRIBUTES",
+            "taskId": "1048600",
+            "upsertWorkflowSearchAttributesEventAttributes": {
+                "workflowTaskCompletedEventId": "4",
+                "searchAttributes": {
+                    "indexedFields": {
+                        "TemporalChangeVersion": {
+                            "metadata": {
+                                "encoding": "anNvbi9wbGFpbg==",
+                                "type": "S2V5d29yZExpc3Q="
+                            },
+                            "data": "WyJ0b3VjaGxlc3NfcGlwZWxpbmVfcmVnaXN0cmF0aW9uLTEiXQ=="
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "eventId": "7",
+            "eventTime": "2026-12-16T18:12:45.063659Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+            "taskId": "1048601",
+            "activityTaskScheduledEventAttributes": {
+                "activityId": "7",
+                "activityType": {
+                    "name": "touchless_replay/register_pipeline"
+                },
+                "taskQueue": {
+                    "name": "touchless-tick-replay-tick_history.json",
+                    "kind": "TASK_QUEUE_KIND_NORMAL"
+                },
+                "header": {},
+                "scheduleToCloseTimeout": "0s",
+                "scheduleToStartTimeout": "0s",
+                "startToCloseTimeout": "60s",
+                "heartbeatTimeout": "0s",
+                "workflowTaskCompletedEventId": "4",
+                "retryPolicy": {
+                    "initialInterval": "1s",
+                    "backoffCoefficient": 2,
+                    "maximumInterval": "100s"
+                },
+                "useWorkflowBuildId": true
+            }
+        },
+        {
+            "eventId": "8",
+            "eventTime": "2026-12-16T18:12:45.063781Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+            "taskId": "1048605",
+            "activityTaskStartedEventAttributes": {
+                "scheduledEventId": "7",
+                "identity": "touchless-tick-replay",
+                "requestId": "9496d66e-c50e-4365-bc4f-fda93e418fef",
+                "attempt": 1,
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                }
+            }
+        },
+        {
+            "eventId": "9",
+            "eventTime": "2026-12-16T18:12:45.064872Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+            "taskId": "1048606",
+            "activityTaskCompletedEventAttributes": {
+                "scheduledEventId": "7",
+                "startedEventId": "8",
+                "identity": "touchless-tick-replay"
+            }
+        },
+        {
+            "eventId": "10",
+            "eventTime": "2026-12-16T18:12:45.064892Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+            "taskId": "1048607",
+            "workflowTaskScheduledEventAttributes": {
+                "taskQueue": {
+                    "name": "touchless-tick-replay-tick_history.json-sticky",
+                    "kind": "TASK_QUEUE_KIND_STICKY",
+                    "normalName": "touchless-tick-replay-tick_history.json"
+                },
+                "startToCloseTimeout": "10s",
+                "attempt": 1
+            }
+        },
+        {
+            "eventId": "11",
+            "eventTime": "2026-12-16T18:12:45.065677Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+            "taskId": "1048611",
+            "workflowTaskStartedEventAttributes": {
+                "scheduledEventId": "10",
+                "identity": "touchless-tick-replay",
+                "requestId": "f1b13a16-30c8-43da-b665-b69ad8add31f",
+                "historySizeBytes": "1287",
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                }
+            }
+        },
+        {
+            "eventId": "12",
+            "eventTime": "2026-12-16T18:12:45.067143Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+            "taskId": "1048616",
+            "workflowTaskCompletedEventAttributes": {
+                "scheduledEventId": "10",
+                "startedEventId": "11",
+                "identity": "touchless-tick-replay",
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                },
+                "sdkMetadata": {},
+                "meteringMetadata": {}
+            }
+        },
+        {
+            "eventId": "13",
+            "eventTime": "2026-12-16T18:12:45.067157Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+            "taskId": "1048617",
+            "activityTaskScheduledEventAttributes": {
+                "activityId": "13",
+                "activityType": {
+                    "name": "touchless_replay/get_or_create_pipeline_run"
+                },
+                "taskQueue": {
+                    "name": "touchless-tick-replay-tick_history.json",
+                    "kind": "TASK_QUEUE_KIND_NORMAL"
+                },
+                "header": {},
+                "scheduleToCloseTimeout": "0s",
+                "scheduleToStartTimeout": "0s",
+                "startToCloseTimeout": "60s",
+                "heartbeatTimeout": "0s",
+                "workflowTaskCompletedEventId": "12",
+                "retryPolicy": {
+                    "initialInterval": "1s",
+                    "backoffCoefficient": 2,
+                    "maximumInterval": "100s"
+                },
+                "useWorkflowBuildId": true
+            }
+        },
+        {
+            "eventId": "14",
+            "eventTime": "2026-12-16T18:12:45.067164Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+            "taskId": "1048620",
+            "activityTaskStartedEventAttributes": {
+                "scheduledEventId": "13",
+                "identity": "touchless-tick-replay",
+                "requestId": "4a67a087-4c09-43d6-9b9c-22c779d60346",
+                "attempt": 1,
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                }
+            }
+        },
+        {
+            "eventId": "15",
+            "eventTime": "2026-12-16T18:12:45.068039Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+            "taskId": "1048621",
+            "activityTaskCompletedEventAttributes": {
+                "scheduledEventId": "13",
+                "startedEventId": "14",
+                "identity": "touchless-tick-replay"
+            }
+        },
+        {
+            "eventId": "16",
+            "eventTime": "2026-12-16T18:12:45.068042Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+            "taskId": "1048622",
+            "workflowTaskScheduledEventAttributes": {
+                "taskQueue": {
+                    "name": "touchless-tick-replay-tick_history.json-sticky",
+                    "kind": "TASK_QUEUE_KIND_STICKY",
+                    "normalName": "touchless-tick-replay-tick_history.json"
+                },
+                "startToCloseTimeout": "10s",
+                "attempt": 1
+            }
+        },
+        {
+            "eventId": "17",
+            "eventTime": "2026-12-16T18:12:45.068874Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+            "taskId": "1048626",
+            "workflowTaskStartedEventAttributes": {
+                "scheduledEventId": "16",
+                "identity": "touchless-tick-replay",
+                "requestId": "1d579c9f-c1fb-4670-b06d-b96185719641",
+                "historySizeBytes": "1969",
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                }
+            }
+        },
+        {
+            "eventId": "18",
+            "eventTime": "2026-12-16T18:12:45.070648Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+            "taskId": "1048631",
+            "workflowTaskCompletedEventAttributes": {
+                "scheduledEventId": "16",
+                "startedEventId": "17",
+                "identity": "touchless-tick-replay",
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                },
+                "sdkMetadata": {},
+                "meteringMetadata": {}
+            }
+        },
+        {
+            "eventId": "19",
+            "eventTime": "2026-12-16T18:12:45.070658Z",
+            "eventType": "EVENT_TYPE_MARKER_RECORDED",
+            "taskId": "1048632",
+            "markerRecordedEventAttributes": {
+                "markerName": "Version",
+                "details": {
+                    "change-id": {
+                        "payloads": [
+                            {
+                                "metadata": {
+                                    "encoding": "anNvbi9wbGFpbg=="
+                                },
+                                "data": "InRvdWNobGVzc19yZXBhaXJpbmdfaG9sZHMi"
+                            }
+                        ]
+                    },
+                    "version": {
+                        "payloads": [
+                            {
+                                "metadata": {
+                                    "encoding": "anNvbi9wbGFpbg=="
+                                },
+                                "data": "MQ=="
+                            }
+                        ]
+                    }
+                },
+                "workflowTaskCompletedEventId": "18"
+            }
+        },
+        {
+            "eventId": "20",
+            "eventTime": "2026-12-16T18:12:45.070724Z",
+            "eventType": "EVENT_TYPE_UPSERT_WORKFLOW_SEARCH_ATTRIBUTES",
+            "taskId": "1048633",
+            "upsertWorkflowSearchAttributesEventAttributes": {
+                "workflowTaskCompletedEventId": "18",
+                "searchAttributes": {
+                    "indexedFields": {
+                        "TemporalChangeVersion": {
+                            "metadata": {
+                                "encoding": "anNvbi9wbGFpbg==",
+                                "type": "S2V5d29yZExpc3Q="
+                            },
+                            "data": "WyJ0b3VjaGxlc3NfcmVwYWlyaW5nX2hvbGRzLTEiLCJ0b3VjaGxlc3NfcGlwZWxpbmVfcmVnaXN0cmF0aW9uLTEiXQ=="
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "eventId": "21",
+            "eventTime": "2026-12-16T18:12:45.070737Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+            "taskId": "1048634",
+            "activityTaskScheduledEventAttributes": {
+                "activityId": "21",
+                "activityType": {
+                    "name": "touchless_replay/get_test_run_participants"
+                },
+                "taskQueue": {
+                    "name": "touchless-tick-replay-tick_history.json",
+                    "kind": "TASK_QUEUE_KIND_NORMAL"
+                },
+                "header": {},
+                "scheduleToCloseTimeout": "0s",
+                "scheduleToStartTimeout": "0s",
+                "startToCloseTimeout": "60s",
+                "heartbeatTimeout": "0s",
+                "workflowTaskCompletedEventId": "18",
+                "retryPolicy": {
+                    "initialInterval": "1s",
+                    "backoffCoefficient": 2,
+                    "maximumInterval": "100s"
+                },
+                "useWorkflowBuildId": true
+            }
+        },
+        {
+            "eventId": "22",
+            "eventTime": "2026-12-16T18:12:45.070743Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+            "taskId": "1048638",
+            "activityTaskStartedEventAttributes": {
+                "scheduledEventId": "21",
+                "identity": "touchless-tick-replay",
+                "requestId": "8430e74c-065d-4283-9762-c944873c1945",
+                "attempt": 1,
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                }
+            }
+        },
+        {
+            "eventId": "23",
+            "eventTime": "2026-12-16T18:12:45.071586Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+            "taskId": "1048639",
+            "activityTaskCompletedEventAttributes": {
+                "scheduledEventId": "21",
+                "startedEventId": "22",
+                "identity": "touchless-tick-replay"
+            }
+        },
+        {
+            "eventId": "24",
+            "eventTime": "2026-12-16T18:12:45.071588Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+            "taskId": "1048640",
+            "workflowTaskScheduledEventAttributes": {
+                "taskQueue": {
+                    "name": "touchless-tick-replay-tick_history.json-sticky",
+                    "kind": "TASK_QUEUE_KIND_STICKY",
+                    "normalName": "touchless-tick-replay-tick_history.json"
+                },
+                "startToCloseTimeout": "10s",
+                "attempt": 1
+            }
+        },
+        {
+            "eventId": "25",
+            "eventTime": "2026-12-16T18:12:45.072395Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+            "taskId": "1048644",
+            "workflowTaskStartedEventAttributes": {
+                "scheduledEventId": "24",
+                "identity": "touchless-tick-replay",
+                "requestId": "7b3342c9-c671-43d9-9444-e291d4d6ee0e",
+                "historySizeBytes": "2951",
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                }
+            }
+        },
+        {
+            "eventId": "26",
+            "eventTime": "2026-12-16T18:12:45.073838Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+            "taskId": "1048649",
+            "workflowTaskCompletedEventAttributes": {
+                "scheduledEventId": "24",
+                "startedEventId": "25",
+                "identity": "touchless-tick-replay",
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                },
+                "sdkMetadata": {},
+                "meteringMetadata": {}
+            }
+        },
+        {
+            "eventId": "27",
+            "eventTime": "2026-12-16T18:12:45.073848Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+            "taskId": "1048650",
+            "activityTaskScheduledEventAttributes": {
+                "activityId": "27",
+                "activityType": {
+                    "name": "builtins/print"
+                },
+                "taskQueue": {
+                    "name": "touchless-tick-replay-tick_history.json",
+                    "kind": "TASK_QUEUE_KIND_NORMAL"
+                },
+                "header": {},
+                "input": {
+                    "payloads": [
+                        {
+                            "metadata": {
+                                "encoding": "anNvbi9wbGFpbg=="
+                            },
+                            "data": "eyJNZXNzYWdlIjoidG91Y2hsZXNzIHRpY2sgZm9yIGUyZV90b3VjaGxlc3NfcGlwZWxpbmUuc3Rhci9waXBlbGluZV9tYWluX2xpdmUsIHJ1biAxXG5waGFzZXM6IFNOU1QgKHJvbGUgc2NyZWVuaW5nKVxubm9kZXMga25vd24gZnJvbSBwYXN0IHJ1bnM6IDA7IHN0YW5kaW5nIG5vdGljZXM6IDAifQ=="
+                        }
+                    ]
+                },
+                "scheduleToCloseTimeout": "30s",
+                "scheduleToStartTimeout": "30s",
+                "startToCloseTimeout": "5s",
+                "heartbeatTimeout": "0s",
+                "workflowTaskCompletedEventId": "26",
+                "retryPolicy": {
+                    "initialInterval": "1s",
+                    "backoffCoefficient": 2,
+                    "maximumInterval": "100s",
+                    "maximumAttempts": 3
+                },
+                "useWorkflowBuildId": true
+            }
+        },
+        {
+            "eventId": "28",
+            "eventTime": "2026-12-16T18:12:45.073855Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+            "taskId": "1048653",
+            "activityTaskStartedEventAttributes": {
+                "scheduledEventId": "27",
+                "identity": "touchless-tick-replay",
+                "requestId": "dcb3b694-ab2f-4529-a2b6-00b4944c5531",
+                "attempt": 1,
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                }
+            }
+        },
+        {
+            "eventId": "29",
+            "eventTime": "2026-12-16T18:12:45.074659Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+            "taskId": "1048654",
+            "activityTaskCompletedEventAttributes": {
+                "scheduledEventId": "27",
+                "startedEventId": "28",
+                "identity": "touchless-tick-replay"
+            }
+        },
+        {
+            "eventId": "30",
+            "eventTime": "2026-12-16T18:12:45.074662Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+            "taskId": "1048655",
+            "workflowTaskScheduledEventAttributes": {
+                "taskQueue": {
+                    "name": "touchless-tick-replay-tick_history.json-sticky",
+                    "kind": "TASK_QUEUE_KIND_STICKY",
+                    "normalName": "touchless-tick-replay-tick_history.json"
+                },
+                "startToCloseTimeout": "10s",
+                "attempt": 1
+            }
+        },
+        {
+            "eventId": "31",
+            "eventTime": "2026-12-16T18:12:45.075280Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+            "taskId": "1048659",
+            "workflowTaskStartedEventAttributes": {
+                "scheduledEventId": "30",
+                "identity": "touchless-tick-replay",
+                "requestId": "4f7349d8-3d10-48ac-aa24-9235f3c9ecef",
+                "historySizeBytes": "3812",
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                }
+            }
+        },
+        {
+            "eventId": "32",
+            "eventTime": "2026-12-16T18:12:45.076576Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+            "taskId": "1048664",
+            "workflowTaskCompletedEventAttributes": {
+                "scheduledEventId": "30",
+                "startedEventId": "31",
+                "identity": "touchless-tick-replay",
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                },
+                "sdkMetadata": {},
+                "meteringMetadata": {}
+            }
+        },
+        {
+            "eventId": "33",
+            "eventTime": "2026-12-16T18:12:45.076586Z",
+            "eventType": "EVENT_TYPE_MARKER_RECORDED",
+            "taskId": "1048665",
+            "markerRecordedEventAttributes": {
+                "markerName": "Version",
+                "details": {
+                    "change-id": {
+                        "payloads": [
+                            {
+                                "metadata": {
+                                    "encoding": "anNvbi9wbGFpbg=="
+                                },
+                                "data": "InRvdWNobGVzc19jaGFuZ2VfZHJpdmVuX3NsdXJtX3N5bmMi"
+                            }
+                        ]
+                    },
+                    "version": {
+                        "payloads": [
+                            {
+                                "metadata": {
+                                    "encoding": "anNvbi9wbGFpbg=="
+                                },
+                                "data": "MQ=="
+                            }
+                        ]
+                    }
+                },
+                "workflowTaskCompletedEventId": "32"
+            }
+        },
+        {
+            "eventId": "34",
+            "eventTime": "2026-12-16T18:12:45.076670Z",
+            "eventType": "EVENT_TYPE_UPSERT_WORKFLOW_SEARCH_ATTRIBUTES",
+            "taskId": "1048666",
+            "upsertWorkflowSearchAttributesEventAttributes": {
+                "workflowTaskCompletedEventId": "32",
+                "searchAttributes": {
+                    "indexedFields": {
+                        "TemporalChangeVersion": {
+                            "metadata": {
+                                "encoding": "anNvbi9wbGFpbg==",
+                                "type": "S2V5d29yZExpc3Q="
+                            },
+                            "data": "WyJ0b3VjaGxlc3NfY2hhbmdlX2RyaXZlbl9zbHVybV9zeW5jLTEiLCJ0b3VjaGxlc3NfcGlwZWxpbmVfcmVnaXN0cmF0aW9uLTEiLCJ0b3VjaGxlc3NfcmVwYWlyaW5nX2hvbGRzLTEiXQ=="
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "eventId": "35",
+            "eventTime": "2026-12-16T18:12:45.076677Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+            "taskId": "1048667",
+            "activityTaskScheduledEventAttributes": {
+                "activityId": "35",
+                "activityType": {
+                    "name": "touchless_replay/get_all_nodes"
+                },
+                "taskQueue": {
+                    "name": "touchless-tick-replay-tick_history.json",
+                    "kind": "TASK_QUEUE_KIND_NORMAL"
+                },
+                "header": {},
+                "scheduleToCloseTimeout": "0s",
+                "scheduleToStartTimeout": "0s",
+                "startToCloseTimeout": "60s",
+                "heartbeatTimeout": "0s",
+                "workflowTaskCompletedEventId": "32",
+                "retryPolicy": {
+                    "initialInterval": "1s",
+                    "backoffCoefficient": 2,
+                    "maximumInterval": "100s"
+                },
+                "useWorkflowBuildId": true
+            }
+        },
+        {
+            "eventId": "36",
+            "eventTime": "2026-12-16T18:12:45.076682Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+            "taskId": "1048671",
+            "activityTaskStartedEventAttributes": {
+                "scheduledEventId": "35",
+                "identity": "touchless-tick-replay",
+                "requestId": "c258601d-a3b3-4092-85da-ee8e38a15951",
+                "attempt": 1,
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                }
+            }
+        },
+        {
+            "eventId": "37",
+            "eventTime": "2026-12-16T18:12:45.077540Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+            "taskId": "1048672",
+            "activityTaskCompletedEventAttributes": {
+                "scheduledEventId": "35",
+                "startedEventId": "36",
+                "identity": "touchless-tick-replay"
+            }
+        },
+        {
+            "eventId": "38",
+            "eventTime": "2026-12-16T18:12:45.077543Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+            "taskId": "1048673",
+            "workflowTaskScheduledEventAttributes": {
+                "taskQueue": {
+                    "name": "touchless-tick-replay-tick_history.json-sticky",
+                    "kind": "TASK_QUEUE_KIND_STICKY",
+                    "normalName": "touchless-tick-replay-tick_history.json"
+                },
+                "startToCloseTimeout": "10s",
+                "attempt": 1
+            }
+        },
+        {
+            "eventId": "39",
+            "eventTime": "2026-12-16T18:12:45.078193Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+            "taskId": "1048677",
+            "workflowTaskStartedEventAttributes": {
+                "scheduledEventId": "38",
+                "identity": "touchless-tick-replay",
+                "requestId": "f38ef111-6fd1-4cb5-a6fa-7ca89201a1cf",
+                "historySizeBytes": "4834",
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                }
+            }
+        },
+        {
+            "eventId": "40",
+            "eventTime": "2026-12-16T18:12:45.079465Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+            "taskId": "1048682",
+            "workflowTaskCompletedEventAttributes": {
+                "scheduledEventId": "38",
+                "startedEventId": "39",
+                "identity": "touchless-tick-replay",
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                },
+                "sdkMetadata": {},
+                "meteringMetadata": {}
+            }
+        },
+        {
+            "eventId": "41",
+            "eventTime": "2026-12-16T18:12:45.079475Z",
+            "eventType": "EVENT_TYPE_MARKER_RECORDED",
+            "taskId": "1048683",
+            "markerRecordedEventAttributes": {
+                "markerName": "Version",
+                "details": {
+                    "change-id": {
+                        "payloads": [
+                            {
+                                "metadata": {
+                                    "encoding": "anNvbi9wbGFpbg=="
+                                },
+                                "data": "InRvdWNobGVzc19jb21wYWN0X3JlYWRzIg=="
+                            }
+                        ]
+                    },
+                    "version": {
+                        "payloads": [
+                            {
+                                "metadata": {
+                                    "encoding": "anNvbi9wbGFpbg=="
+                                },
+                                "data": "MQ=="
+                            }
+                        ]
+                    }
+                },
+                "workflowTaskCompletedEventId": "40"
+            }
+        },
+        {
+            "eventId": "42",
+            "eventTime": "2026-12-16T18:12:45.079534Z",
+            "eventType": "EVENT_TYPE_UPSERT_WORKFLOW_SEARCH_ATTRIBUTES",
+            "taskId": "1048684",
+            "upsertWorkflowSearchAttributesEventAttributes": {
+                "workflowTaskCompletedEventId": "40",
+                "searchAttributes": {
+                    "indexedFields": {
+                        "TemporalChangeVersion": {
+                            "metadata": {
+                                "encoding": "anNvbi9wbGFpbg==",
+                                "type": "S2V5d29yZExpc3Q="
+                            },
+                            "data": "WyJ0b3VjaGxlc3NfY29tcGFjdF9yZWFkcy0xIiwidG91Y2hsZXNzX2NoYW5nZV9kcml2ZW5fc2x1cm1fc3luYy0xIiwidG91Y2hsZXNzX3BpcGVsaW5lX3JlZ2lzdHJhdGlvbi0xIiwidG91Y2hsZXNzX3JlcGFpcmluZ19ob2xkcy0xIl0="
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "eventId": "43",
+            "eventTime": "2026-12-16T18:12:45.079544Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+            "taskId": "1048685",
+            "activityTaskScheduledEventAttributes": {
+                "activityId": "43",
+                "activityType": {
+                    "name": "touchless_replay/list_node_ids"
+                },
+                "taskQueue": {
+                    "name": "touchless-tick-replay-tick_history.json",
+                    "kind": "TASK_QUEUE_KIND_NORMAL"
+                },
+                "header": {},
+                "scheduleToCloseTimeout": "0s",
+                "scheduleToStartTimeout": "0s",
+                "startToCloseTimeout": "60s",
+                "heartbeatTimeout": "0s",
+                "workflowTaskCompletedEventId": "40",
+                "retryPolicy": {
+                    "initialInterval": "1s",
+                    "backoffCoefficient": 2,
+                    "maximumInterval": "100s"
+                },
+                "useWorkflowBuildId": true
+            }
+        },
+        {
+            "eventId": "44",
+            "eventTime": "2026-12-16T18:12:45.079551Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+            "taskId": "1048689",
+            "activityTaskStartedEventAttributes": {
+                "scheduledEventId": "43",
+                "identity": "touchless-tick-replay",
+                "requestId": "626f4803-0d86-4589-abb0-2aa0b2bd842a",
+                "attempt": 1,
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                }
+            }
+        },
+        {
+            "eventId": "45",
+            "eventTime": "2026-12-16T18:12:45.080325Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+            "taskId": "1048690",
+            "activityTaskCompletedEventAttributes": {
+                "scheduledEventId": "43",
+                "startedEventId": "44",
+                "identity": "touchless-tick-replay"
+            }
+        },
+        {
+            "eventId": "46",
+            "eventTime": "2026-12-16T18:12:45.080332Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+            "taskId": "1048691",
+            "workflowTaskScheduledEventAttributes": {
+                "taskQueue": {
+                    "name": "touchless-tick-replay-tick_history.json-sticky",
+                    "kind": "TASK_QUEUE_KIND_STICKY",
+                    "normalName": "touchless-tick-replay-tick_history.json"
+                },
+                "startToCloseTimeout": "10s",
+                "attempt": 1
+            }
+        },
+        {
+            "eventId": "47",
+            "eventTime": "2026-12-16T18:12:45.081026Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+            "taskId": "1048695",
+            "workflowTaskStartedEventAttributes": {
+                "scheduledEventId": "46",
+                "identity": "touchless-tick-replay",
+                "requestId": "147c9c7e-8216-4ad7-aa1b-c3eec9703cdb",
+                "historySizeBytes": "5873",
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                }
+            }
+        },
+        {
+            "eventId": "48",
+            "eventTime": "2026-12-16T18:12:45.082293Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+            "taskId": "1048700",
+            "workflowTaskCompletedEventAttributes": {
+                "scheduledEventId": "46",
+                "startedEventId": "47",
+                "identity": "touchless-tick-replay",
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                },
+                "sdkMetadata": {},
+                "meteringMetadata": {}
+            }
+        },
+        {
+            "eventId": "49",
+            "eventTime": "2026-12-16T18:12:45.082304Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+            "taskId": "1048701",
+            "activityTaskScheduledEventAttributes": {
+                "activityId": "49",
+                "activityType": {
+                    "name": "touchless_replay/get_pipeline_test_statuses"
+                },
+                "taskQueue": {
+                    "name": "touchless-tick-replay-tick_history.json",
+                    "kind": "TASK_QUEUE_KIND_NORMAL"
+                },
+                "header": {},
+                "scheduleToCloseTimeout": "0s",
+                "scheduleToStartTimeout": "0s",
+                "startToCloseTimeout": "60s",
+                "heartbeatTimeout": "0s",
+                "workflowTaskCompletedEventId": "48",
+                "retryPolicy": {
+                    "initialInterval": "1s",
+                    "backoffCoefficient": 2,
+                    "maximumInterval": "100s"
+                },
+                "useWorkflowBuildId": true
+            }
+        },
+        {
+            "eventId": "50",
+            "eventTime": "2026-12-16T18:12:45.082311Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+            "taskId": "1048704",
+            "activityTaskStartedEventAttributes": {
+                "scheduledEventId": "49",
+                "identity": "touchless-tick-replay",
+                "requestId": "5b56ca06-e4b2-46f4-95a3-cd3d2639d5bb",
+                "attempt": 1,
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                }
+            }
+        },
+        {
+            "eventId": "51",
+            "eventTime": "2026-12-16T18:12:45.083129Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+            "taskId": "1048705",
+            "activityTaskCompletedEventAttributes": {
+                "scheduledEventId": "49",
+                "startedEventId": "50",
+                "identity": "touchless-tick-replay"
+            }
+        },
+        {
+            "eventId": "52",
+            "eventTime": "2026-12-16T18:12:45.083133Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+            "taskId": "1048706",
+            "workflowTaskScheduledEventAttributes": {
+                "taskQueue": {
+                    "name": "touchless-tick-replay-tick_history.json-sticky",
+                    "kind": "TASK_QUEUE_KIND_STICKY",
+                    "normalName": "touchless-tick-replay-tick_history.json"
+                },
+                "startToCloseTimeout": "10s",
+                "attempt": 1
+            }
+        },
+        {
+            "eventId": "53",
+            "eventTime": "2026-12-16T18:12:45.083747Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+            "taskId": "1048710",
+            "workflowTaskStartedEventAttributes": {
+                "scheduledEventId": "52",
+                "identity": "touchless-tick-replay",
+                "requestId": "7d152214-f8f5-40ef-bd0b-8aa53d8602c6",
+                "historySizeBytes": "6555",
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                }
+            }
+        },
+        {
+            "eventId": "54",
+            "eventTime": "2026-12-16T18:12:45.085362Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+            "taskId": "1048715",
+            "workflowTaskCompletedEventAttributes": {
+                "scheduledEventId": "52",
+                "startedEventId": "53",
+                "identity": "touchless-tick-replay",
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                },
+                "sdkMetadata": {},
+                "meteringMetadata": {}
+            }
+        },
+        {
+            "eventId": "55",
+            "eventTime": "2026-12-16T18:12:45.085384Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+            "taskId": "1048716",
+            "activityTaskScheduledEventAttributes": {
+                "activityId": "55",
+                "activityType": {
+                    "name": "touchless_replay/get_node_last_transitions"
+                },
+                "taskQueue": {
+                    "name": "touchless-tick-replay-tick_history.json",
+                    "kind": "TASK_QUEUE_KIND_NORMAL"
+                },
+                "header": {},
+                "scheduleToCloseTimeout": "0s",
+                "scheduleToStartTimeout": "0s",
+                "startToCloseTimeout": "60s",
+                "heartbeatTimeout": "0s",
+                "workflowTaskCompletedEventId": "54",
+                "retryPolicy": {
+                    "initialInterval": "1s",
+                    "backoffCoefficient": 2,
+                    "maximumInterval": "100s"
+                },
+                "useWorkflowBuildId": true
+            }
+        },
+        {
+            "eventId": "56",
+            "eventTime": "2026-12-16T18:12:45.085394Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+            "taskId": "1048719",
+            "activityTaskStartedEventAttributes": {
+                "scheduledEventId": "55",
+                "identity": "touchless-tick-replay",
+                "requestId": "4a3cf43b-548f-4d41-9821-6e097858ec50",
+                "attempt": 1,
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                }
+            }
+        },
+        {
+            "eventId": "57",
+            "eventTime": "2026-12-16T18:12:45.086963Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+            "taskId": "1048720",
+            "activityTaskCompletedEventAttributes": {
+                "scheduledEventId": "55",
+                "startedEventId": "56",
+                "identity": "touchless-tick-replay"
+            }
+        },
+        {
+            "eventId": "58",
+            "eventTime": "2026-12-16T18:12:45.086976Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+            "taskId": "1048721",
+            "workflowTaskScheduledEventAttributes": {
+                "taskQueue": {
+                    "name": "touchless-tick-replay-tick_history.json-sticky",
+                    "kind": "TASK_QUEUE_KIND_STICKY",
+                    "normalName": "touchless-tick-replay-tick_history.json"
+                },
+                "startToCloseTimeout": "10s",
+                "attempt": 1
+            }
+        },
+        {
+            "eventId": "59",
+            "eventTime": "2026-12-16T18:12:45.088166Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+            "taskId": "1048725",
+            "workflowTaskStartedEventAttributes": {
+                "scheduledEventId": "58",
+                "identity": "touchless-tick-replay",
+                "requestId": "af3e368d-eaaa-4d09-88c6-11b801ca5667",
+                "historySizeBytes": "7236",
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                }
+            }
+        },
+        {
+            "eventId": "60",
+            "eventTime": "2026-12-16T18:12:45.089888Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+            "taskId": "1048730",
+            "workflowTaskCompletedEventAttributes": {
+                "scheduledEventId": "58",
+                "startedEventId": "59",
+                "identity": "touchless-tick-replay",
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                },
+                "sdkMetadata": {},
+                "meteringMetadata": {}
+            }
+        },
+        {
+            "eventId": "61",
+            "eventTime": "2026-12-16T18:12:45.089906Z",
+            "eventType": "EVENT_TYPE_MARKER_RECORDED",
+            "taskId": "1048731",
+            "markerRecordedEventAttributes": {
+                "markerName": "Version",
+                "details": {
+                    "change-id": {
+                        "payloads": [
+                            {
+                                "metadata": {
+                                    "encoding": "anNvbi9wbGFpbg=="
+                                },
+                                "data": "InRvdWNobGVzc19waGFzZV93aWRlX3JlY29yZHMi"
+                            }
+                        ]
+                    },
+                    "version": {
+                        "payloads": [
+                            {
+                                "metadata": {
+                                    "encoding": "anNvbi9wbGFpbg=="
+                                },
+                                "data": "MQ=="
+                            }
+                        ]
+                    }
+                },
+                "workflowTaskCompletedEventId": "60"
+            }
+        },
+        {
+            "eventId": "62",
+            "eventTime": "2026-12-16T18:12:45.090076Z",
+            "eventType": "EVENT_TYPE_UPSERT_WORKFLOW_SEARCH_ATTRIBUTES",
+            "taskId": "1048732",
+            "upsertWorkflowSearchAttributesEventAttributes": {
+                "workflowTaskCompletedEventId": "60",
+                "searchAttributes": {
+                    "indexedFields": {
+                        "TemporalChangeVersion": {
+                            "metadata": {
+                                "encoding": "anNvbi9wbGFpbg==",
+                                "type": "S2V5d29yZExpc3Q="
+                            },
+                            "data": "WyJ0b3VjaGxlc3NfcGhhc2Vfd2lkZV9yZWNvcmRzLTEiLCJ0b3VjaGxlc3NfY2hhbmdlX2RyaXZlbl9zbHVybV9zeW5jLTEiLCJ0b3VjaGxlc3NfY29tcGFjdF9yZWFkcy0xIiwidG91Y2hsZXNzX3BpcGVsaW5lX3JlZ2lzdHJhdGlvbi0xIiwidG91Y2hsZXNzX3JlcGFpcmluZ19ob2xkcy0xIl0="
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "eventId": "63",
+            "eventTime": "2026-12-16T18:12:45.090087Z",
+            "eventType": "EVENT_TYPE_MARKER_RECORDED",
+            "taskId": "1048733",
+            "markerRecordedEventAttributes": {
+                "markerName": "Version",
+                "details": {
+                    "change-id": {
+                        "payloads": [
+                            {
+                                "metadata": {
+                                    "encoding": "anNvbi9wbGFpbg=="
+                                },
+                                "data": "InRvdWNobGVzc19iYXRjaGVkX3RyYW5zaXRpb25fcmVjb3JkcyI="
+                            }
+                        ]
+                    },
+                    "version": {
+                        "payloads": [
+                            {
+                                "metadata": {
+                                    "encoding": "anNvbi9wbGFpbg=="
+                                },
+                                "data": "MQ=="
+                            }
+                        ]
+                    }
+                },
+                "workflowTaskCompletedEventId": "60"
+            }
+        },
+        {
+            "eventId": "64",
+            "eventTime": "2026-12-16T18:12:45.090147Z",
+            "eventType": "EVENT_TYPE_UPSERT_WORKFLOW_SEARCH_ATTRIBUTES",
+            "taskId": "1048734",
+            "upsertWorkflowSearchAttributesEventAttributes": {
+                "workflowTaskCompletedEventId": "60",
+                "searchAttributes": {
+                    "indexedFields": {
+                        "TemporalChangeVersion": {
+                            "metadata": {
+                                "encoding": "anNvbi9wbGFpbg==",
+                                "type": "S2V5d29yZExpc3Q="
+                            },
+                            "data": "WyJ0b3VjaGxlc3NfYmF0Y2hlZF90cmFuc2l0aW9uX3JlY29yZHMtMSIsInRvdWNobGVzc19waXBlbGluZV9yZWdpc3RyYXRpb24tMSIsInRvdWNobGVzc19yZXBhaXJpbmdfaG9sZHMtMSIsInRvdWNobGVzc19jaGFuZ2VfZHJpdmVuX3NsdXJtX3N5bmMtMSIsInRvdWNobGVzc19jb21wYWN0X3JlYWRzLTEiLCJ0b3VjaGxlc3NfcGhhc2Vfd2lkZV9yZWNvcmRzLTEiXQ=="
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "eventId": "65",
+            "eventTime": "2026-12-16T18:12:45.090158Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+            "taskId": "1048735",
+            "activityTaskScheduledEventAttributes": {
+                "activityId": "65",
+                "activityType": {
+                    "name": "touchless_replay/apply_transition_records"
+                },
+                "taskQueue": {
+                    "name": "touchless-tick-replay-tick_history.json",
+                    "kind": "TASK_QUEUE_KIND_NORMAL"
+                },
+                "header": {},
+                "scheduleToCloseTimeout": "0s",
+                "scheduleToStartTimeout": "0s",
+                "startToCloseTimeout": "60s",
+                "heartbeatTimeout": "0s",
+                "workflowTaskCompletedEventId": "60",
+                "retryPolicy": {
+                    "initialInterval": "1s",
+                    "backoffCoefficient": 2,
+                    "maximumInterval": "100s"
+                },
+                "useWorkflowBuildId": true
+            }
+        },
+        {
+            "eventId": "66",
+            "eventTime": "2026-12-16T18:12:45.090168Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+            "taskId": "1048739",
+            "activityTaskStartedEventAttributes": {
+                "scheduledEventId": "65",
+                "identity": "touchless-tick-replay",
+                "requestId": "fe936b46-ab83-4ab5-b013-86ac51c9f41b",
+                "attempt": 1,
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                }
+            }
+        },
+        {
+            "eventId": "67",
+            "eventTime": "2026-12-16T18:12:45.091543Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+            "taskId": "1048740",
+            "activityTaskCompletedEventAttributes": {
+                "scheduledEventId": "65",
+                "startedEventId": "66",
+                "identity": "touchless-tick-replay"
+            }
+        },
+        {
+            "eventId": "68",
+            "eventTime": "2026-12-16T18:12:45.091552Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+            "taskId": "1048741",
+            "workflowTaskScheduledEventAttributes": {
+                "taskQueue": {
+                    "name": "touchless-tick-replay-tick_history.json-sticky",
+                    "kind": "TASK_QUEUE_KIND_STICKY",
+                    "normalName": "touchless-tick-replay-tick_history.json"
+                },
+                "startToCloseTimeout": "10s",
+                "attempt": 1
+            }
+        },
+        {
+            "eventId": "69",
+            "eventTime": "2026-12-16T18:12:45.092770Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+            "taskId": "1048745",
+            "workflowTaskStartedEventAttributes": {
+                "scheduledEventId": "68",
+                "identity": "touchless-tick-replay",
+                "requestId": "8268ded3-eec6-409f-b729-c4d44ed453a3",
+                "historySizeBytes": "8784",
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                }
+            }
+        },
+        {
+            "eventId": "70",
+            "eventTime": "2026-12-16T18:12:45.094746Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+            "taskId": "1048750",
+            "workflowTaskCompletedEventAttributes": {
+                "scheduledEventId": "68",
+                "startedEventId": "69",
+                "identity": "touchless-tick-replay",
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                },
+                "sdkMetadata": {},
+                "meteringMetadata": {}
+            }
+        },
+        {
+            "eventId": "71",
+            "eventTime": "2026-12-16T18:12:45.094765Z",
+            "eventType": "EVENT_TYPE_MARKER_RECORDED",
+            "taskId": "1048751",
+            "markerRecordedEventAttributes": {
+                "markerName": "Version",
+                "details": {
+                    "change-id": {
+                        "payloads": [
+                            {
+                                "metadata": {
+                                    "encoding": "anNvbi9wbGFpbg=="
+                                },
+                                "data": "InRvdWNobGVzc19iYXRjaF9sYXVuY2gi"
+                            }
+                        ]
+                    },
+                    "version": {
+                        "payloads": [
+                            {
+                                "metadata": {
+                                    "encoding": "anNvbi9wbGFpbg=="
+                                },
+                                "data": "MQ=="
+                            }
+                        ]
+                    }
+                },
+                "workflowTaskCompletedEventId": "70"
+            }
+        },
+        {
+            "eventId": "72",
+            "eventTime": "2026-12-16T18:12:45.094931Z",
+            "eventType": "EVENT_TYPE_UPSERT_WORKFLOW_SEARCH_ATTRIBUTES",
+            "taskId": "1048752",
+            "upsertWorkflowSearchAttributesEventAttributes": {
+                "workflowTaskCompletedEventId": "70",
+                "searchAttributes": {
+                    "indexedFields": {
+                        "TemporalChangeVersion": {
+                            "metadata": {
+                                "encoding": "anNvbi9wbGFpbg==",
+                                "type": "S2V5d29yZExpc3Q="
+                            },
+                            "data": "WyJ0b3VjaGxlc3NfYmF0Y2hfbGF1bmNoLTEiLCJ0b3VjaGxlc3NfcGlwZWxpbmVfcmVnaXN0cmF0aW9uLTEiLCJ0b3VjaGxlc3NfcmVwYWlyaW5nX2hvbGRzLTEiLCJ0b3VjaGxlc3NfY2hhbmdlX2RyaXZlbl9zbHVybV9zeW5jLTEiLCJ0b3VjaGxlc3NfY29tcGFjdF9yZWFkcy0xIiwidG91Y2hsZXNzX3BoYXNlX3dpZGVfcmVjb3Jkcy0xIiwidG91Y2hsZXNzX2JhdGNoZWRfdHJhbnNpdGlvbl9yZWNvcmRzLTEiXQ=="
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "eventId": "73",
+            "eventTime": "2026-12-16T18:12:45.094948Z",
+            "eventType": "EVENT_TYPE_MARKER_RECORDED",
+            "taskId": "1048753",
+            "markerRecordedEventAttributes": {
+                "markerName": "SideEffect",
+                "details": {
+                    "data": {
+                        "payloads": [
+                            {
+                                "metadata": {
+                                    "encoding": "anNvbi9wbGFpbg=="
+                                },
+                                "data": "MjAw"
+                            }
+                        ]
+                    },
+                    "side-effect-id": {
+                        "payloads": [
+                            {
+                                "metadata": {
+                                    "encoding": "anNvbi9wbGFpbg=="
+                                },
+                                "data": "MQ=="
+                            }
+                        ]
+                    }
+                },
+                "workflowTaskCompletedEventId": "70"
+            }
+        },
+        {
+            "eventId": "74",
+            "eventTime": "2026-12-16T18:12:45.094955Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+            "taskId": "1048754",
+            "activityTaskScheduledEventAttributes": {
+                "activityId": "74",
+                "activityType": {
+                    "name": "touchless_replay/launch_screen_tests"
+                },
+                "taskQueue": {
+                    "name": "touchless-tick-replay-tick_history.json",
+                    "kind": "TASK_QUEUE_KIND_NORMAL"
+                },
+                "header": {},
+                "scheduleToCloseTimeout": "0s",
+                "scheduleToStartTimeout": "0s",
+                "startToCloseTimeout": "60s",
+                "heartbeatTimeout": "0s",
+                "workflowTaskCompletedEventId": "70",
+                "retryPolicy": {
+                    "initialInterval": "1s",
+                    "backoffCoefficient": 2,
+                    "maximumInterval": "100s"
+                },
+                "useWorkflowBuildId": true
+            }
+        },
+        {
+            "eventId": "75",
+            "eventTime": "2026-12-16T18:12:45.094965Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+            "taskId": "1048758",
+            "activityTaskStartedEventAttributes": {
+                "scheduledEventId": "74",
+                "identity": "touchless-tick-replay",
+                "requestId": "e999dd32-82e2-475b-ade8-50ce130f68bd",
+                "attempt": 1,
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                }
+            }
+        },
+        {
+            "eventId": "76",
+            "eventTime": "2026-12-16T18:12:45.096442Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+            "taskId": "1048759",
+            "activityTaskCompletedEventAttributes": {
+                "scheduledEventId": "74",
+                "startedEventId": "75",
+                "identity": "touchless-tick-replay"
+            }
+        },
+        {
+            "eventId": "77",
+            "eventTime": "2026-12-16T18:12:45.096449Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+            "taskId": "1048760",
+            "workflowTaskScheduledEventAttributes": {
+                "taskQueue": {
+                    "name": "touchless-tick-replay-tick_history.json-sticky",
+                    "kind": "TASK_QUEUE_KIND_STICKY",
+                    "normalName": "touchless-tick-replay-tick_history.json"
+                },
+                "startToCloseTimeout": "10s",
+                "attempt": 1
+            }
+        },
+        {
+            "eventId": "78",
+            "eventTime": "2026-12-16T18:12:45.097325Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+            "taskId": "1048764",
+            "workflowTaskStartedEventAttributes": {
+                "scheduledEventId": "77",
+                "identity": "touchless-tick-replay",
+                "requestId": "6185291a-f791-47d5-a10a-4dbc345a6c53",
+                "historySizeBytes": "10060",
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                }
+            }
+        },
+        {
+            "eventId": "79",
+            "eventTime": "2026-12-16T18:12:45.099438Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+            "taskId": "1048769",
+            "workflowTaskCompletedEventAttributes": {
+                "scheduledEventId": "77",
+                "startedEventId": "78",
+                "identity": "touchless-tick-replay",
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                },
+                "sdkMetadata": {},
+                "meteringMetadata": {}
+            }
+        },
+        {
+            "eventId": "80",
+            "eventTime": "2026-12-16T18:12:45.099460Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+            "taskId": "1048770",
+            "activityTaskScheduledEventAttributes": {
+                "activityId": "80",
+                "activityType": {
+                    "name": "touchless_replay/run_scontrol_updates"
+                },
+                "taskQueue": {
+                    "name": "touchless-tick-replay-tick_history.json",
+                    "kind": "TASK_QUEUE_KIND_NORMAL"
+                },
+                "header": {},
+                "scheduleToCloseTimeout": "0s",
+                "scheduleToStartTimeout": "0s",
+                "startToCloseTimeout": "60s",
+                "heartbeatTimeout": "0s",
+                "workflowTaskCompletedEventId": "79",
+                "retryPolicy": {
+                    "initialInterval": "1s",
+                    "backoffCoefficient": 2,
+                    "maximumInterval": "100s"
+                },
+                "useWorkflowBuildId": true
+            }
+        },
+        {
+            "eventId": "81",
+            "eventTime": "2026-12-16T18:12:45.099469Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+            "taskId": "1048773",
+            "activityTaskStartedEventAttributes": {
+                "scheduledEventId": "80",
+                "identity": "touchless-tick-replay",
+                "requestId": "9781c4b9-82d3-431d-b7b3-59b96dd0f202",
+                "attempt": 1,
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                }
+            }
+        },
+        {
+            "eventId": "82",
+            "eventTime": "2026-12-16T18:12:45.100499Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+            "taskId": "1048774",
+            "activityTaskCompletedEventAttributes": {
+                "scheduledEventId": "80",
+                "startedEventId": "81",
+                "identity": "touchless-tick-replay"
+            }
+        },
+        {
+            "eventId": "83",
+            "eventTime": "2026-12-16T18:12:45.100505Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+            "taskId": "1048775",
+            "workflowTaskScheduledEventAttributes": {
+                "taskQueue": {
+                    "name": "touchless-tick-replay-tick_history.json-sticky",
+                    "kind": "TASK_QUEUE_KIND_STICKY",
+                    "normalName": "touchless-tick-replay-tick_history.json"
+                },
+                "startToCloseTimeout": "10s",
+                "attempt": 1
+            }
+        },
+        {
+            "eventId": "84",
+            "eventTime": "2026-12-16T18:12:45.101368Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+            "taskId": "1048779",
+            "workflowTaskStartedEventAttributes": {
+                "scheduledEventId": "83",
+                "identity": "touchless-tick-replay",
+                "requestId": "5e4cb9b6-45ca-416b-8e56-d66d8ae7a55c",
+                "historySizeBytes": "10735",
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                }
+            }
+        },
+        {
+            "eventId": "85",
+            "eventTime": "2026-12-16T18:12:45.102664Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+            "taskId": "1048784",
+            "workflowTaskCompletedEventAttributes": {
+                "scheduledEventId": "83",
+                "startedEventId": "84",
+                "identity": "touchless-tick-replay",
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                },
+                "sdkMetadata": {},
+                "meteringMetadata": {}
+            }
+        },
+        {
+            "eventId": "86",
+            "eventTime": "2026-12-16T18:12:45.102682Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+            "taskId": "1048785",
+            "activityTaskScheduledEventAttributes": {
+                "activityId": "86",
+                "activityType": {
+                    "name": "touchless_replay/apply_transition_records"
+                },
+                "taskQueue": {
+                    "name": "touchless-tick-replay-tick_history.json",
+                    "kind": "TASK_QUEUE_KIND_NORMAL"
+                },
+                "header": {},
+                "scheduleToCloseTimeout": "0s",
+                "scheduleToStartTimeout": "0s",
+                "startToCloseTimeout": "60s",
+                "heartbeatTimeout": "0s",
+                "workflowTaskCompletedEventId": "85",
+                "retryPolicy": {
+                    "initialInterval": "1s",
+                    "backoffCoefficient": 2,
+                    "maximumInterval": "100s"
+                },
+                "useWorkflowBuildId": true
+            }
+        },
+        {
+            "eventId": "87",
+            "eventTime": "2026-12-16T18:12:45.102693Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+            "taskId": "1048788",
+            "activityTaskStartedEventAttributes": {
+                "scheduledEventId": "86",
+                "identity": "touchless-tick-replay",
+                "requestId": "a14b8fc3-6c06-4e40-8f4b-e4b1c8873e3d",
+                "attempt": 1,
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                }
+            }
+        },
+        {
+            "eventId": "88",
+            "eventTime": "2026-12-16T18:12:45.103662Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+            "taskId": "1048789",
+            "activityTaskCompletedEventAttributes": {
+                "scheduledEventId": "86",
+                "startedEventId": "87",
+                "identity": "touchless-tick-replay"
+            }
+        },
+        {
+            "eventId": "89",
+            "eventTime": "2026-12-16T18:12:45.103666Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+            "taskId": "1048790",
+            "workflowTaskScheduledEventAttributes": {
+                "taskQueue": {
+                    "name": "touchless-tick-replay-tick_history.json-sticky",
+                    "kind": "TASK_QUEUE_KIND_STICKY",
+                    "normalName": "touchless-tick-replay-tick_history.json"
+                },
+                "startToCloseTimeout": "10s",
+                "attempt": 1
+            }
+        },
+        {
+            "eventId": "90",
+            "eventTime": "2026-12-16T18:12:45.104292Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+            "taskId": "1048794",
+            "workflowTaskStartedEventAttributes": {
+                "scheduledEventId": "89",
+                "identity": "touchless-tick-replay",
+                "requestId": "6ea4b3e3-6997-4a55-ad41-fb9d7f987524",
+                "historySizeBytes": "11415",
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                }
+            }
+        },
+        {
+            "eventId": "91",
+            "eventTime": "2026-12-16T18:12:45.105867Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+            "taskId": "1048799",
+            "workflowTaskCompletedEventAttributes": {
+                "scheduledEventId": "89",
+                "startedEventId": "90",
+                "identity": "touchless-tick-replay",
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                },
+                "sdkMetadata": {},
+                "meteringMetadata": {}
+            }
+        },
+        {
+            "eventId": "92",
+            "eventTime": "2026-12-16T18:12:45.105889Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+            "taskId": "1048800",
+            "activityTaskScheduledEventAttributes": {
+                "activityId": "92",
+                "activityType": {
+                    "name": "touchless_replay/get_node_last_transitions"
+                },
+                "taskQueue": {
+                    "name": "touchless-tick-replay-tick_history.json",
+                    "kind": "TASK_QUEUE_KIND_NORMAL"
+                },
+                "header": {},
+                "scheduleToCloseTimeout": "0s",
+                "scheduleToStartTimeout": "0s",
+                "startToCloseTimeout": "60s",
+                "heartbeatTimeout": "0s",
+                "workflowTaskCompletedEventId": "91",
+                "retryPolicy": {
+                    "initialInterval": "1s",
+                    "backoffCoefficient": 2,
+                    "maximumInterval": "100s"
+                },
+                "useWorkflowBuildId": true
+            }
+        },
+        {
+            "eventId": "93",
+            "eventTime": "2026-12-16T18:12:45.105899Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+            "taskId": "1048803",
+            "activityTaskStartedEventAttributes": {
+                "scheduledEventId": "92",
+                "identity": "touchless-tick-replay",
+                "requestId": "27f809e9-e2a2-4b96-b739-d663470dbb70",
+                "attempt": 1,
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                }
+            }
+        },
+        {
+            "eventId": "94",
+            "eventTime": "2026-12-16T18:12:45.106770Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+            "taskId": "1048804",
+            "activityTaskCompletedEventAttributes": {
+                "scheduledEventId": "92",
+                "startedEventId": "93",
+                "identity": "touchless-tick-replay"
+            }
+        },
+        {
+            "eventId": "95",
+            "eventTime": "2026-12-16T18:12:45.106786Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+            "taskId": "1048805",
+            "workflowTaskScheduledEventAttributes": {
+                "taskQueue": {
+                    "name": "touchless-tick-replay-tick_history.json-sticky",
+                    "kind": "TASK_QUEUE_KIND_STICKY",
+                    "normalName": "touchless-tick-replay-tick_history.json"
+                },
+                "startToCloseTimeout": "10s",
+                "attempt": 1
+            }
+        },
+        {
+            "eventId": "96",
+            "eventTime": "2026-12-16T18:12:45.107436Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+            "taskId": "1048809",
+            "workflowTaskStartedEventAttributes": {
+                "scheduledEventId": "95",
+                "identity": "touchless-tick-replay",
+                "requestId": "572c1f05-156b-43b8-84d5-345e96771718",
+                "historySizeBytes": "12096",
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                }
+            }
+        },
+        {
+            "eventId": "97",
+            "eventTime": "2026-12-16T18:12:45.108830Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+            "taskId": "1048814",
+            "workflowTaskCompletedEventAttributes": {
+                "scheduledEventId": "95",
+                "startedEventId": "96",
+                "identity": "touchless-tick-replay",
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                },
+                "sdkMetadata": {},
+                "meteringMetadata": {}
+            }
+        },
+        {
+            "eventId": "98",
+            "eventTime": "2026-12-16T18:12:45.108846Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+            "taskId": "1048815",
+            "activityTaskScheduledEventAttributes": {
+                "activityId": "98",
+                "activityType": {
+                    "name": "touchless_replay/apply_transition_records"
+                },
+                "taskQueue": {
+                    "name": "touchless-tick-replay-tick_history.json",
+                    "kind": "TASK_QUEUE_KIND_NORMAL"
+                },
+                "header": {},
+                "scheduleToCloseTimeout": "0s",
+                "scheduleToStartTimeout": "0s",
+                "startToCloseTimeout": "60s",
+                "heartbeatTimeout": "0s",
+                "workflowTaskCompletedEventId": "97",
+                "retryPolicy": {
+                    "initialInterval": "1s",
+                    "backoffCoefficient": 2,
+                    "maximumInterval": "100s"
+                },
+                "useWorkflowBuildId": true
+            }
+        },
+        {
+            "eventId": "99",
+            "eventTime": "2026-12-16T18:12:45.108855Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+            "taskId": "1048818",
+            "activityTaskStartedEventAttributes": {
+                "scheduledEventId": "98",
+                "identity": "touchless-tick-replay",
+                "requestId": "910e0480-1931-4bb5-a28a-4f9b62964366",
+                "attempt": 1,
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                }
+            }
+        },
+        {
+            "eventId": "100",
+            "eventTime": "2026-12-16T18:12:45.109614Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+            "taskId": "1048819",
+            "activityTaskCompletedEventAttributes": {
+                "scheduledEventId": "98",
+                "startedEventId": "99",
+                "identity": "touchless-tick-replay"
+            }
+        },
+        {
+            "eventId": "101",
+            "eventTime": "2026-12-16T18:12:45.109622Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+            "taskId": "1048820",
+            "workflowTaskScheduledEventAttributes": {
+                "taskQueue": {
+                    "name": "touchless-tick-replay-tick_history.json-sticky",
+                    "kind": "TASK_QUEUE_KIND_STICKY",
+                    "normalName": "touchless-tick-replay-tick_history.json"
+                },
+                "startToCloseTimeout": "10s",
+                "attempt": 1
+            }
+        },
+        {
+            "eventId": "102",
+            "eventTime": "2026-12-16T18:12:45.110294Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+            "taskId": "1048824",
+            "workflowTaskStartedEventAttributes": {
+                "scheduledEventId": "101",
+                "identity": "touchless-tick-replay",
+                "requestId": "c7ef456d-4b81-4a73-a3a1-91900bc2b3f3",
+                "historySizeBytes": "12776",
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                }
+            }
+        },
+        {
+            "eventId": "103",
+            "eventTime": "2026-12-16T18:12:45.111458Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+            "taskId": "1048829",
+            "workflowTaskCompletedEventAttributes": {
+                "scheduledEventId": "101",
+                "startedEventId": "102",
+                "identity": "touchless-tick-replay",
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                },
+                "sdkMetadata": {},
+                "meteringMetadata": {}
+            }
+        },
+        {
+            "eventId": "104",
+            "eventTime": "2026-12-16T18:12:45.111471Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+            "taskId": "1048830",
+            "activityTaskScheduledEventAttributes": {
+                "activityId": "104",
+                "activityType": {
+                    "name": "builtins/print"
+                },
+                "taskQueue": {
+                    "name": "touchless-tick-replay-tick_history.json",
+                    "kind": "TASK_QUEUE_KIND_NORMAL"
+                },
+                "header": {},
+                "input": {
+                    "payloads": [
+                        {
+                            "metadata": {
+                                "encoding": "anNvbi9wbGFpbg=="
+                            },
+                            "data": "eyJNZXNzYWdlIjoiU05TVDogNCBub2RlKHMpIGluIHJvbGUgc2NyZWVuaW5nOiA0IGxhdW5jaGFibGVcbiAgZ3JvdXBzOiAyIHJlYWR5LCAwIGhlbGRcbiAgbGF1bmNoZWQgc25zdCBvbiBkb20yOiAyIG5vZGUocylcbiAgZ3JhZHVhdGVkIDIgdG8gcm9sZSBoZWFsdGh5OiBuMSwgbjJcbiAgdGVzdHM6IDIgcGFzc2VkIn0="
+                        }
+                    ]
+                },
+                "scheduleToCloseTimeout": "30s",
+                "scheduleToStartTimeout": "30s",
+                "startToCloseTimeout": "5s",
+                "heartbeatTimeout": "0s",
+                "workflowTaskCompletedEventId": "103",
+                "retryPolicy": {
+                    "initialInterval": "1s",
+                    "backoffCoefficient": 2,
+                    "maximumInterval": "100s",
+                    "maximumAttempts": 3
+                },
+                "useWorkflowBuildId": true
+            }
+        },
+        {
+            "eventId": "105",
+            "eventTime": "2026-12-16T18:12:45.111477Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+            "taskId": "1048833",
+            "activityTaskStartedEventAttributes": {
+                "scheduledEventId": "104",
+                "identity": "touchless-tick-replay",
+                "requestId": "f86257e3-0ad2-4cf6-adda-5b8569ad10f9",
+                "attempt": 1,
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                }
+            }
+        },
+        {
+            "eventId": "106",
+            "eventTime": "2026-12-16T18:12:45.112126Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+            "taskId": "1048834",
+            "activityTaskCompletedEventAttributes": {
+                "scheduledEventId": "104",
+                "startedEventId": "105",
+                "identity": "touchless-tick-replay"
+            }
+        },
+        {
+            "eventId": "107",
+            "eventTime": "2026-12-16T18:12:45.112131Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+            "taskId": "1048835",
+            "workflowTaskScheduledEventAttributes": {
+                "taskQueue": {
+                    "name": "touchless-tick-replay-tick_history.json-sticky",
+                    "kind": "TASK_QUEUE_KIND_STICKY",
+                    "normalName": "touchless-tick-replay-tick_history.json"
+                },
+                "startToCloseTimeout": "10s",
+                "attempt": 1
+            }
+        },
+        {
+            "eventId": "108",
+            "eventTime": "2026-12-16T18:12:45.112777Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+            "taskId": "1048839",
+            "workflowTaskStartedEventAttributes": {
+                "scheduledEventId": "107",
+                "identity": "touchless-tick-replay",
+                "requestId": "4f55818c-4157-477c-b03b-b81cdac9349a",
+                "historySizeBytes": "13651",
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                }
+            }
+        },
+        {
+            "eventId": "109",
+            "eventTime": "2026-12-16T18:12:45.113844Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+            "taskId": "1048844",
+            "workflowTaskCompletedEventAttributes": {
+                "scheduledEventId": "107",
+                "startedEventId": "108",
+                "identity": "touchless-tick-replay",
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                },
+                "sdkMetadata": {},
+                "meteringMetadata": {}
+            }
+        },
+        {
+            "eventId": "110",
+            "eventTime": "2026-12-16T18:12:45.113862Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+            "taskId": "1048845",
+            "activityTaskScheduledEventAttributes": {
+                "activityId": "110",
+                "activityType": {
+                    "name": "builtins/print"
+                },
+                "taskQueue": {
+                    "name": "touchless-tick-replay-tick_history.json",
+                    "kind": "TASK_QUEUE_KIND_NORMAL"
+                },
+                "header": {},
+                "input": {
+                    "payloads": [
+                        {
+                            "metadata": {
+                                "encoding": "anNvbi9wbGFpbg=="
+                            },
+                            "data": "eyJNZXNzYWdlIjoidG91Y2hsZXNzIHRpY2sgZG9uZSwgcnVuIDFcbiAgbm8gbm90aWNlcyByYWlzZWQgb3IgY2xlYXJlZCJ9"
+                        }
+                    ]
+                },
+                "scheduleToCloseTimeout": "30s",
+                "scheduleToStartTimeout": "30s",
+                "startToCloseTimeout": "5s",
+                "heartbeatTimeout": "0s",
+                "workflowTaskCompletedEventId": "109",
+                "retryPolicy": {
+                    "initialInterval": "1s",
+                    "backoffCoefficient": 2,
+                    "maximumInterval": "100s",
+                    "maximumAttempts": 3
+                },
+                "useWorkflowBuildId": true
+            }
+        },
+        {
+            "eventId": "111",
+            "eventTime": "2026-12-16T18:12:45.113871Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
+            "taskId": "1048848",
+            "activityTaskStartedEventAttributes": {
+                "scheduledEventId": "110",
+                "identity": "touchless-tick-replay",
+                "requestId": "deb7ab29-0c4f-4281-aff7-1a0ddb6852f4",
+                "attempt": 1,
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                }
+            }
+        },
+        {
+            "eventId": "112",
+            "eventTime": "2026-12-16T18:12:45.114663Z",
+            "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
+            "taskId": "1048849",
+            "activityTaskCompletedEventAttributes": {
+                "scheduledEventId": "110",
+                "startedEventId": "111",
+                "identity": "touchless-tick-replay"
+            }
+        },
+        {
+            "eventId": "113",
+            "eventTime": "2026-12-16T18:12:45.114667Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+            "taskId": "1048850",
+            "workflowTaskScheduledEventAttributes": {
+                "taskQueue": {
+                    "name": "touchless-tick-replay-tick_history.json-sticky",
+                    "kind": "TASK_QUEUE_KIND_STICKY",
+                    "normalName": "touchless-tick-replay-tick_history.json"
+                },
+                "startToCloseTimeout": "10s",
+                "attempt": 1
+            }
+        },
+        {
+            "eventId": "114",
+            "eventTime": "2026-12-16T18:12:45.115202Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+            "taskId": "1048854",
+            "workflowTaskStartedEventAttributes": {
+                "scheduledEventId": "113",
+                "identity": "touchless-tick-replay",
+                "requestId": "45d13ec1-2755-4139-8cf6-93cf387eed76",
+                "historySizeBytes": "14413",
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                }
+            }
+        },
+        {
+            "eventId": "115",
+            "eventTime": "2026-12-16T18:12:45.116199Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+            "taskId": "1048858",
+            "workflowTaskCompletedEventAttributes": {
+                "scheduledEventId": "113",
+                "startedEventId": "114",
+                "identity": "touchless-tick-replay",
+                "workerVersion": {
+                    "buildId": "3a1f4d71a07e1b156c5bf668a6270034"
+                },
+                "sdkMetadata": {},
+                "meteringMetadata": {}
+            }
+        },
+        {
+            "eventId": "116",
+            "eventTime": "2026-12-16T18:12:45.116212Z",
+            "eventType": "EVENT_TYPE_WORKFLOW_EXECUTION_COMPLETED",
+            "taskId": "1048859",
+            "workflowExecutionCompletedEventAttributes": {
+                "workflowTaskCompletedEventId": "115"
+            }
+        }
+    ]
+}

@@ -1,0 +1,64 @@
+---
+title: "launchlayer.Instance"
+---
+
+{/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */}
+
+import { StarlarkMember } from "../../../../components/StarlarkMember";
+
+A LaunchLayer compute instance.
+
+## Members
+
+- [health](#health)
+- [health_stale](#health_stale)
+- [instance_id](#instance_id)
+- [instance_type](#instance_type)
+- [machine_id](#machine_id)
+- [serial](#serial)
+- [status](#status)
+
+## health
+
+<StarlarkMember signature="launchlayer.Instance.health" type="launchlayer.InstanceHealth">
+Last provider health observation, or None.
+</StarlarkMember>
+
+## health_stale
+
+<StarlarkMember signature="launchlayer.Instance.health_stale" type="bool">
+Whether the provider health is stale or absent.
+</StarlarkMember>
+
+## instance_id
+
+<StarlarkMember signature="launchlayer.Instance.instance_id" type="string">
+Compute instance ID.
+</StarlarkMember>
+
+## instance_type
+
+<StarlarkMember signature="launchlayer.Instance.instance_type" type="string">
+Settings catalog name for the instance type.
+</StarlarkMember>
+
+## machine_id
+
+<StarlarkMember signature="launchlayer.Instance.machine_id" type="string">
+NICo machine ID when available.
+</StarlarkMember>
+
+## serial
+
+<StarlarkMember signature="launchlayer.Instance.serial" type="string">
+Chassis serial when available.
+</StarlarkMember>
+
+## status
+
+<StarlarkMember signature="launchlayer.Instance.status" type="string">
+Compute instance status.
+</StarlarkMember>

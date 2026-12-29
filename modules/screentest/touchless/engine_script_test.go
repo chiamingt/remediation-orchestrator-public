@@ -87,12 +87,7 @@ func runSmokeEntrypointUnder(t *testing.T, rt *scriptrt.Runtime, script, entry s
 // runScriptEntrypoint runs entry in a test workflow whose context run
 // prepares, standing in for what the script workflow records about the run
 func runScriptEntrypoint(rt *scriptrt.Runtime, script, entry string, run func(workflow.Context) workflow.Context) error {
-	return runScriptEntrypointIn((&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment(), rt, script, entry, run)
-}
-
-// runScriptEntrypointIn is runScriptEntrypoint in an environment the caller
-// prepared, such as one replaying a recorded version
-func runScriptEntrypointIn(env *testsuite.TestWorkflowEnvironment, rt *scriptrt.Runtime, script, entry string, run func(workflow.Context) workflow.Context) error {
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	testWf := func(ctx workflow.Context) error {
 		session, err := rt.LoadScript(&scriptrt.Script{Name: "engine_smoke.star", Contents: script})
 		if err != nil {
@@ -121,22 +116,15 @@ def run_dry():
 
 def run_live():
     touchless.run_pipeline(SPEC)
-
-def tick_as_spec_pipeline():
-    touchless.begin_tick(touchless.resolve_spec(dict(SPEC, name = "e2e_touchless_spec_pipeline")))
 `
 
 // a tick's scope is whichever registered pipeline workflow the run executes,
 // so the same script mints its run under each pipeline it runs as
 func TestBeginTickResolvesItsScopeFromTheRunningWorkflow(t *testing.T) {
-	// each pipeline runs the spec named as its catalog entry's tag
-	for want, entry := range map[pipeline.PipelineScope]string{
-		pipeline.TouchlessPipelineScope():     "tick_one",
-		pipeline.TouchlessPipelineSpecScope(): "tick_as_spec_pipeline",
-	} {
+	for _, want := range []pipeline.PipelineScope{pipeline.TouchlessPipelineScope(), pipeline.TouchlessPipelineSpecScope()} {
 		cluster := newFakeCluster().withRole("screening", "n1", "n2")
 		rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(scriptrt.WithModule("touchless", New(cluster.deps()))))
-		err := runScriptEntrypoint(rt, scopeScript, entry, func(ctx workflow.Context) workflow.Context {
+		err := runScriptEntrypoint(rt, scopeScript, "tick_one", func(ctx workflow.Context) workflow.Context {
 			return runningWorkflowCtx(ctx, want.ScriptName, want.EntrypointName)
 		})
 		if err != nil {

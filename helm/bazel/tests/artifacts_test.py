@@ -426,6 +426,20 @@ def check_pinned(app_source, bootstrap_source):
     bootstrap_version = json.loads(bootstrap_meta)["version"]
     bootstrap_digest = check_chart_oci("BOOTSTRAP_PINNED_OCI", bootstrap, bootstrap_meta, bootstrap_version)
     check_bundle("BUNDLE_PINNED", {APP: app_digest, BOOTSTRAP: bootstrap_digest}, index_image)
+    flat, flat_meta, _ = check_package("APP_FLAT", APP, app_source, {"ci"}, image=digest)
+    check_pinned_render(flat, flat_meta, app_source, f"{APP}@{digest}")
+    flat_digest = check_chart_oci("APP_FLAT_OCI", flat, flat_meta, json.loads(flat_meta)["version"])
+    check_bundle("BUNDLE_FLAT", {APP: flat_digest, BOOTSTRAP: bootstrap_digest}, index_image)
+    check_provenance(
+        "BUNDLE_FLAT",
+        "//bazel/tests:bundle_flat",
+        [
+            ("//bazel/tests:bundle_flat_remediation_orchestrator_oci", flat_digest),
+            ("//bazel/tests:bundle_flat_remediation_orchestrator_bootstrap_oci", bootstrap_digest),
+        ],
+        ("//bazel/tests:image_index", "supplied", *index_image),
+    )
+
     prefix = "//bazel/tests:bundle_pinned_"
     check_provenance(
         "BUNDLE_PINNED",
@@ -436,6 +450,86 @@ def check_pinned(app_source, bootstrap_source):
         ],
         ("//bazel/tests:image_index", "supplied", *index_image),
     )
+
+
+def check_relay_flat(source, original):
+    index_image = image_root("IMAGE_INDEX")
+    flat_name = "maestro-relay-agent"
+    flat, metadata, _ = check_package("RELAY_FLAT", flat_name, source, {"ci"}, {"name": flat_name}, index_image[1])
+    check_pinned_render(flat, metadata, source, f"agent@{index_image[1]}")
+    chart_digest = check_chart_oci("RELAY_FLAT_OCI", flat, metadata, json.loads(metadata)["version"])
+    check_bundle("RELAY_FLAT_BUNDLE", {flat_name: chart_digest}, index_image)
+    check_provenance(
+        "RELAY_FLAT_BUNDLE",
+        "//bazel/tests:relay_flat_bundle",
+        [("//bazel/tests:relay_flat_oci", chart_digest)],
+        ("//bazel/tests:image_index", "supplied", *index_image),
+    )
+
+    def resources(archive, release, overrides):
+        rendered = run(
+            HELM,
+            "template",
+            release,
+            archive,
+            "--namespace",
+            "packaged",
+            "-f",
+            source / "ci/lint-values.yaml",
+            "--set",
+            "image.tag=",
+            *overrides,
+        )
+        return [line for line in rendered.splitlines() if not line.lstrip().startswith(("# Source:", "helm.sh/chart:"))]
+
+    for release in (RELAY, flat_name, "custom", "r" * 53):
+        for overrides in (
+            [],
+            ["--set", "nameOverride="],
+            ["--set", "nameOverride=relay"],
+            ["--set", "nameOverride=relay,fullnameOverride=chosen"],
+        ):
+            check(
+                resources(original, release, overrides) == resources(flat, release, overrides),
+                "flat relay package changed resource names, selectors or configuration",
+            )
+    # Helm substitutes dependency aliases into .Chart.Name. Preserve each alias
+    # independently so two relay dependencies cannot collide in one release.
+    for archive, name in ((original, RELAY), (flat, flat_name)):
+        parent = TMP / (name + "-parent")
+        (parent / "charts").mkdir(parents=True)
+        shutil.copyfile(archive, parent / "charts" / archive.name)
+        version = json.loads(metadata)["version"]
+        values = yaml_json((source / "ci/lint-values.yaml").read_text())
+        values["image"]["tag"] = ""
+        for aliases in ((None,), ("east", "west", flat_name, RELAY)):
+            dependencies = []
+            for alias in aliases:
+                dependency = {"name": name, "version": version}
+                if alias:
+                    dependency["alias"] = alias
+                dependencies.append(dependency)
+            names = {alias or name for alias in aliases}
+            (parent / "Chart.yaml").write_text(
+                json.dumps(
+                    {"apiVersion": "v2", "name": "relay-parent", "version": "1.0.0", "dependencies": dependencies}
+                )
+            )
+            (parent / "values.yaml").write_text(json.dumps({key: values for key in names}))
+            rendered = run(HELM, "template", "parent", parent, "--namespace", "packaged")
+            output = parent / "rendered.yaml"
+            output.write_text(rendered)
+            documents = json.loads(run(YQ, "eval-all", "-o=json", "[.]", output))
+            workloads = [d for d in documents if d and d.get("kind") == "Deployment"]
+            check(len(workloads) == len(names), "unexpected number of relay dependency workloads")
+            check(
+                {d["metadata"]["name"] for d in workloads} == {"parent-" + key for key in names},
+                "relay dependency names changed or collided",
+            )
+            check(
+                {d["spec"]["selector"]["matchLabels"]["app.kubernetes.io/name"] for d in workloads} == names,
+                "relay dependency selectors changed or collided",
+            )
 
 
 def main():
@@ -449,6 +543,7 @@ def main():
     )
     check_pinned_render(relay_pinned, relay_pinned_meta, relay_source, f"agent@{image_root('IMAGE_INDEX')[1]}")
     check_chart_oci("RELAY_OCI", relay, relay_meta, json.loads(relay_meta)["version"])
+    check_relay_flat(relay_source, relay_pinned)
 
     app, app_meta, _ = check_package("APP", APP, app_source, {"ci"})
     bootstrap, bootstrap_meta, _ = check_package("BOOTSTRAP", BOOTSTRAP, bootstrap_source, {"ci", "tests"})

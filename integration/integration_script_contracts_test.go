@@ -5,22 +5,29 @@ package integration
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"go.temporal.io/api/enums/v1"
+	"go.temporal.io/api/workflowservice/v1"
+	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/converter"
+	"go.temporal.io/sdk/workflow"
+
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporaltest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
-	"github.com/google/uuid"
-	"go.temporal.io/sdk/client"
-	"go.temporal.io/sdk/workflow"
 )
 
 func TestScriptTransportAndRuntimeContracts(t *testing.T) {
@@ -59,19 +66,7 @@ def numeric(count):
     return count
 register_workflow(numeric)
 `
-	const runningWorkflow = "running-query-contract"
-	env := NewTestEnvironment(t, WithScript("contracts.star", source), WithSetupEnvBeforeWorkerStartHook(func(env *TestEnvironment) error {
-		// Use a native handler so the query can run while the workflow is asleep.
-		env.TemporalWorker.RegisterWorkflow(runningWorkflow, func(ctx workflow.Context) error {
-			if err := workflow.SetQueryHandler(ctx, "current_run:"+scriptrt.WorkFlowQueryName, func() (string, error) {
-				return workflow.GetInfo(ctx).WorkflowExecution.RunID, nil
-			}); err != nil {
-				return err
-			}
-			return workflow.Sleep(ctx, time.Hour)
-		})
-		return nil
-	}))
+	env := NewTestEnvironment(t, WithScript("contracts.star", source))
 	request := func(t *testing.T, method, path, body string) (int, string) {
 		t.Helper()
 		req, err := http.NewRequestWithContext(t.Context(), method, env.ServerURL+path, strings.NewReader(body))
@@ -147,52 +142,10 @@ register_workflow(numeric)
 				t.Fatalf("cancel refusal: HTTP %d %s", answer.StatusCode, content)
 			}
 		}
-		for _, path := range []string{"workflow/status", "identity/workflow/query"} {
-			code, body := request(t, http.MethodGet, "/api/v1/script/contracts.star/"+path+"?workflow_id="+wf.GetID(), "")
-			var state struct {
-				Status string
-				RunID  string `json:"run_id"`
-			}
-			if err := json.Unmarshal([]byte(body), &state); err != nil || code != http.StatusOK || !strings.HasSuffix(state.Status, "COMPLETED") || state.RunID != wf.GetRunID() {
-				t.Errorf("%s: expected completed run %q, got HTTP %d %s %v", path, wf.GetRunID(), code, body, err)
-			}
-		}
-	})
-	t.Run("running_workflow_run_id", func(t *testing.T) {
-		tc := env.TemporalService.GetClient()
-		wf, err := tc.ExecuteWorkflow(t.Context(), client.StartWorkflowOptions{
-			ID: uuid.NewString(), TaskQueue: env.TemporalWorker.TaskQueue(),
-		}, runningWorkflow)
-		if err != nil {
-			t.Fatal(err)
-		}
-		runID := wf.GetRunID()
-		if runID == "" {
-			t.Fatal("Temporal returned an empty run ID")
-		}
-		defer func() {
-			if err := tc.CancelWorkflow(t.Context(), wf.GetID(), runID); err != nil {
-				t.Errorf("cancel running workflow: %v", err)
-			}
-		}()
-		if err := temporaltest.WaitForTimerStarted(t.Context(), tc, wf); err != nil {
-			t.Fatal(err)
-		}
-		for _, path := range []string{"workflow/status", "current_run/workflow/query"} {
-			for _, suffix := range []string{"", "&run_id=" + runID} {
-				code, body := request(t, http.MethodGet, "/api/v1/script/contracts.star/"+path+"?workflow_id="+wf.GetID()+suffix, "")
-				var state struct {
-					Status      string
-					RunID       string `json:"run_id"`
-					QueryResult string `json:"queryResult"`
-				}
-				if err := json.Unmarshal([]byte(body), &state); err != nil || code != http.StatusOK || state.Status != "WORKFLOW_EXECUTION_STATUS_RUNNING" || state.RunID != runID {
-					t.Fatalf("%s%s: expected running run %q, got HTTP %d %s %v", path, suffix, runID, code, body, err)
-				}
-				if strings.HasSuffix(path, "/query") && state.QueryResult != runID {
-					t.Errorf("query result = %q, want %q", state.QueryResult, runID)
-				}
-			}
+		code, body := request(t, http.MethodGet, "/api/v1/script/contracts.star/workflow/status?workflow_id="+wf.GetID(), "")
+		var state struct{ Status string }
+		if err := json.Unmarshal([]byte(body), &state); err != nil || code != 200 || !strings.HasSuffix(state.Status, "COMPLETED") {
+			t.Fatalf("cancel changed completed workflow: HTTP %d %s %v", code, body, err)
 		}
 	})
 	t.Run("sleep_has_real_duration", func(t *testing.T) {
@@ -321,20 +274,172 @@ register_workflow(numeric)
 			t.Fatalf("oversized body: HTTP %d %s", code, answer)
 		}
 	})
-	t.Run("batch_syntax_failure_is_atomic", func(t *testing.T) {
-		payload, _ := json.Marshal(map[string]any{"scripts": []map[string]string{
-			{"name": "atomic_valid.star", "content": "def helper():\n    return True\n"},
-			{"name": "atomic_invalid.star", "content": "def broken(:"},
-		}})
-		code, body := request(t, http.MethodPost, "/api/v1/script/batch", string(payload))
-		if code != 400 || !strings.Contains(body, "atomic_invalid.star") {
-			t.Fatalf("invalid batch: HTTP %d %s", code, body)
+}
+
+// runSelectionClient pauses the HTTP request after Temporal selects a run.
+// The transition uses the underlying client, so only handler calls are counted.
+type runSelectionClient struct {
+	client.Client
+	afterDescribe                      func()
+	describes, queries                 int
+	describeID, selector, describedRun string
+	queryID, queryRun, queryType       string
+}
+
+func (c *runSelectionClient) DescribeWorkflowExecution(ctx context.Context, id, run string) (*workflowservice.DescribeWorkflowExecutionResponse, error) {
+	c.describes++
+	c.describeID, c.selector = id, run
+	desc, err := c.Client.DescribeWorkflowExecution(ctx, id, run)
+	if err == nil {
+		c.describedRun = desc.GetWorkflowExecutionInfo().GetExecution().GetRunId()
+		if c.describes == 1 && c.afterDescribe != nil {
+			c.afterDescribe()
 		}
-		for _, name := range []string{"atomic_valid.star", "atomic_invalid.star"} {
-			code, body = request(t, http.MethodGet, "/api/v1/script/"+name, "")
-			if code != 404 {
-				t.Fatalf("rejected batch persisted %s: HTTP %d %s", name, code, body)
+	}
+	return desc, err
+}
+
+func (c *runSelectionClient) QueryWorkflow(ctx context.Context, id, run, queryType string, args ...any) (converter.EncodedValue, error) {
+	c.queries++
+	c.queryID, c.queryRun, c.queryType = id, run, queryType
+	return c.Client.QueryWorkflow(ctx, id, run, queryType, args...)
+}
+
+const (
+	runSelectionWorkflow = "run-selection"
+	runSelectionQuery    = "current_run:" + scriptrt.WorkFlowQueryName
+)
+
+func TestWorkflowQueryPinsDescribedRun(t *testing.T) {
+	t.Parallel()
+	env := NewTestEnvironment(t, WithMockDB(), WithSetupEnvBeforeWorkerStartHook(func(env *TestEnvironment) error {
+		env.TemporalWorker.RegisterWorkflow(runSelectionWorkflow, func(ctx workflow.Context, action string) error {
+			if err := workflow.SetQueryHandler(ctx, runSelectionQuery, func() (string, error) {
+				return workflow.GetInfo(ctx).WorkflowExecution.RunID, nil
+			}); err != nil {
+				return err
 			}
+			switch action {
+			case "continue":
+				workflow.GetSignalChannel(ctx, "advance").Receive(ctx, nil)
+				return workflow.NewContinueAsNewError(ctx, runSelectionWorkflow, "wait")
+			case "wait":
+				return workflow.Sleep(ctx, time.Hour)
+			default:
+				return nil
+			}
+		})
+		return nil
+	}))
+	for _, transition := range []string{"reuse", "continue"} {
+		for _, explicit := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/explicit=%t", transition, explicit), func(t *testing.T) {
+				testQueryRunTransition(t, env, transition, explicit)
+			})
 		}
-	})
+	}
+}
+
+func testQueryRunTransition(t *testing.T, env *TestEnvironment, transition string, explicit bool) {
+	tc := env.TemporalService.GetClient()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	id := uuid.NewString()
+	start := func(action string) client.WorkflowRun {
+		t.Helper()
+		run, err := tc.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
+			ID: id, TaskQueue: env.TemporalWorker.TaskQueue(),
+			WorkflowIDReusePolicy: enums.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE,
+		}, runSelectionWorkflow, action)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run
+	}
+	first := start(transition)
+	firstID := first.GetRunID()
+	if firstID == "" {
+		t.Fatal("missing initial run ID")
+	}
+	status := "WORKFLOW_EXECUTION_STATUS_RUNNING"
+	if transition == "reuse" {
+		if err := first.Get(ctx, nil); err != nil {
+			t.Fatal(err)
+		}
+		status = "WORKFLOW_EXECUTION_STATUS_COMPLETED"
+	}
+
+	var next client.WorkflowRun
+	advance := func() {
+		if transition == "reuse" {
+			next = start("wait")
+		} else {
+			if err := tc.SignalWorkflow(ctx, id, firstID, "advance", nil); err != nil {
+				t.Fatal(err)
+			}
+			history := tc.GetWorkflowHistory(ctx, id, firstID, true, enums.HISTORY_EVENT_FILTER_TYPE_CLOSE_EVENT)
+			if !history.HasNext() {
+				t.Fatal("missing close event")
+			}
+			event, err := history.Next()
+			if err != nil {
+				t.Fatal(err)
+			}
+			nextID := event.GetWorkflowExecutionContinuedAsNewEventAttributes().GetNewExecutionRunId()
+			if nextID == "" {
+				t.Fatalf("expected Continue-As-New, got %v", event.GetEventType())
+			}
+			next = tc.GetWorkflow(ctx, id, nextID)
+		}
+		if next.GetRunID() == "" || next.GetRunID() == firstID {
+			t.Fatal("expected a distinct successor run")
+		}
+		if err := temporaltest.WaitForTimerStarted(ctx, tc, next); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(selector, wantRun, wantStatus string, afterDescribe func()) {
+		t.Helper()
+		observer := &runSelectionClient{Client: tc, afterDescribe: afterDescribe}
+		path := "/api/v1/script/contracts.star/current_run/workflow/query?workflow_id=" + id
+		if selector != "" {
+			path += "&run_id=" + selector
+		}
+		req := httptest.NewRequestWithContext(temporalutil.WithClient(ctx, observer), http.MethodGet, path, nil)
+		rec := httptest.NewRecorder()
+		env.MaestroMux.ServeHTTP(rec, req)
+		var got struct {
+			WorkflowID  string `json:"workflow_id"`
+			RunID       string `json:"run_id"`
+			QueryResult string `json:"queryResult"`
+			Status      string `json:"status"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("HTTP %d %s: %v", rec.Code, rec.Body, err)
+		}
+		if observer.describes != 1 || observer.describeID != id || observer.selector != selector || observer.describedRun != wantRun {
+			t.Fatalf("Describe calls=%d workflow=%q selector=%q run=%q, want one for %q selector=%q resolving to %q", observer.describes, observer.describeID, observer.selector, observer.describedRun, id, selector, wantRun)
+		}
+		if observer.queries != 1 || observer.queryID != id || observer.queryRun != wantRun || observer.queryType != runSelectionQuery ||
+			got.WorkflowID != id || got.RunID != wantRun || got.Status != wantStatus || got.QueryResult != wantRun {
+			t.Errorf("described %s/%s (%s), Query calls=%d workflow=%q run=%q type=%q, response=%s", id, wantRun, wantStatus, observer.queries, observer.queryID, observer.queryRun, observer.queryType, rec.Body)
+		}
+	}
+	selector := ""
+	if explicit {
+		selector = firstID
+	}
+	check(selector, firstID, status, advance)
+	nextID := next.GetRunID()
+	defer func() {
+		if err := tc.CancelWorkflow(ctx, id, nextID); err != nil {
+			t.Errorf("cancel successor: %v", err)
+		}
+	}()
+	check("", nextID, "WORKFLOW_EXECUTION_STATUS_RUNNING", nil)
+	check(nextID, nextID, "WORKFLOW_EXECUTION_STATUS_RUNNING", nil)
+	if transition == "continue" {
+		status = "WORKFLOW_EXECUTION_STATUS_CONTINUED_AS_NEW"
+	}
+	check(firstID, firstID, status, nil)
 }

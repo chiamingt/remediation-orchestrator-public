@@ -475,20 +475,5 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 		return fmt.Errorf("failed to run initial module schedule reconciler: %w", err)
 	}
 
-	// Load pre-configured scripts via batch API so the server can topo-sort and
-	// resolve load() dependencies.
-	if len(env.Config.Scripts) > 0 {
-		applied, errs, batchErr := env.AddScriptsBatch(env.Config.Scripts)
-		if batchErr != nil {
-			return fmt.Errorf("failed to add scripts: %w", batchErr)
-		}
-		if len(applied) != len(env.Config.Scripts) {
-			return fmt.Errorf("failed to add scripts: applied %d, wanted %d, errors: %v", len(applied), len(env.Config.Scripts), errs)
-		}
-		if len(errs) > 0 {
-			return fmt.Errorf("failed to add scripts: %v", errs)
-		}
-	}
-
-	return nil
+	return env.SeedScripts(env.Config.Scripts)
 }

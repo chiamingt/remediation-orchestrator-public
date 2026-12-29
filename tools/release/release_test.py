@@ -275,11 +275,21 @@ class ReleaseNotesTest(unittest.TestCase):
         release.git("branch", "-D", "release/1.2.0")
         self.assertEqual(release.check_candidate(self.api, tag)["sha"], sha)
         self.assertEqual(self.api.ref("heads/release/1.2.0"), sha)
-        self.assertEqual(len(self.api.requests), 8)
-        for method, path, payload in self.api.requests[1:]:
+        branch, *checks, publication = self.api.requests
+        self.assertEqual(branch, ("POST", "/git/refs", {"ref": "refs/heads/release/1.2.0", "sha": sha}))
+        self.assertEqual(len(checks), 7)
+        for method, path, payload in checks:
             self.assertEqual(method, "POST")
             self.assertTrue(path.endswith("/dispatches"))
             self.assertEqual(payload, {"ref": tag})
+        self.assertEqual(
+            publication,
+            (
+                "POST",
+                "/actions/workflows/dsx-publish.yml/dispatches",
+                {"ref": "main", "inputs": {"tag": tag, "sha": sha}},
+            ),
+        )
         self.assertIsNone(self.api.ref("tags/v1.2.0"))
 
     def test_unverified_candidate_stops_before_branch_creation_or_dispatch(self):
@@ -311,7 +321,7 @@ class ReleaseNotesTest(unittest.TestCase):
         self.verified_candidate(first, sha)
         self.assertEqual(release.check_candidate(self.api, first)["sha"], sha)
         self.assertEqual(self.api.ref("heads/release/1.2.0"), sha)
-        self.assertEqual(len(self.api.requests), 8)
+        self.assertEqual(len(self.api.requests), 9)
 
     def test_legacy_candidate_skips_github_and_workflow_output(self):
         output = Path("github-output")
@@ -694,6 +704,12 @@ class ReleaseNotesTest(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/release.yml").read_text()
         trigger = (ROOT / ".github/workflows/stable-release-tag.yml").read_text()
         prepare, publish = workflow.split("\n  publish:\n")
+        publish, registry = publish.split("\n  publish-registry:\n")
+        self.assertIn("needs: publish", registry)
+        self.assertIn("github.event.workflow_run.head_branch != 'v0.0.0'", registry)
+        self.assertIn("TAG: ${{ github.event.workflow_run.head_branch }}", registry)
+        self.assertIn("SHA: ${{ github.event.workflow_run.head_sha }}", registry)
+        self.assertIn("gh workflow run dsx-publish.yml", registry)
         positions = [
             workflow.index(text)
             for text in (

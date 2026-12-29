@@ -49,7 +49,7 @@ func run(pass *analysis.Pass) (interface{}, error) {
 	for file, count := range counts {
 		if count > maxNewTestEnvironmentCalls {
 			pass.Reportf(pass.Files[0].Pos(),
-				"%s has %d NewTestEnvironment calls (max %d); use AddScript/AddScriptsBatch with subtests to share environments",
+				"%s has %d NewTestEnvironment calls (max %d); use AddScript or SeedScripts with subtests to share environments",
 				file, count, maxNewTestEnvironmentCalls)
 		}
 	}

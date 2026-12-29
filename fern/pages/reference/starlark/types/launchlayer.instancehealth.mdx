@@ -1,0 +1,43 @@
+---
+title: "launchlayer.InstanceHealth"
+---
+
+{/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */}
+
+import { StarlarkMember } from "../../../../components/StarlarkMember";
+
+A provider observation of instance health.
+
+## Members
+
+- [observed_at](#observed_at)
+- [provider_state](#provider_state)
+- [reason_code](#reason_code)
+- [state](#state)
+
+## observed_at
+
+<StarlarkMember signature="launchlayer.InstanceHealth.observed_at" type="string">
+Timestamp of the last successful provider observation.
+</StarlarkMember>
+
+## provider_state
+
+<StarlarkMember signature="launchlayer.InstanceHealth.provider_state" type="string">
+Underlying provider state, such as Ready or Provisioning, when available.
+</StarlarkMember>
+
+## reason_code
+
+<StarlarkMember signature="launchlayer.InstanceHealth.reason_code" type="string">
+Machine-readable cause of the health state.
+</StarlarkMember>
+
+## state
+
+<StarlarkMember signature="launchlayer.InstanceHealth.state" type="string">
+Observed provider health state.
+</StarlarkMember>

@@ -6,7 +6,6 @@ package ssh
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -22,10 +21,9 @@ const (
 	cancellationCleanupExecutionMargin = time.Minute
 	cancellationCleanupRetryMargin     = 2 * time.Minute
 	cancellationCleanupActivityName    = "cancel_bash"
-	// Classifications this side records; the remote script never prints them.
-	cancellationCleanupOutcomeConnectionFailure  = "connection_failure"
-	cancellationCleanupOutcomeExecutionFailure   = "execution_failure"
-	cancellationCleanupOutcomeTerminationFailure = "termination_failure"
+	// A failed dial never reaches sshexec.RunCleanup, which records every
+	// other label on this counter.
+	cancellationCleanupOutcomeConnectionFailure = "connection_failure"
 )
 
 func newBashExecutionHandle(ctx workflow.Context) (string, error) {
@@ -148,36 +146,18 @@ func (sa *sshActivities) cancelBashActivity(ctx context.Context, args cancelBash
 	defer closeClient()
 
 	executor := &sshexec.Executor{Client: client, Logger: activity.GetLogger(ctx)}
-	result, err := executor.ExecuteDirectly(ctx, sshexec.TerminationCommand(managementDirectory, args.KeepDescendantsAlive, args.CancellationGracePeriod))
+	outcome, err := sshexec.RunCleanup(ctx, executor, sshexec.CleanupOptions{
+		ManagementDirectory:   managementDirectory,
+		KeepDescendantsAlive:  args.KeepDescendantsAlive,
+		GracePeriod:           args.CancellationGracePeriod,
+		NonRetryableErrorType: nonretryableErrorTypeSSHCleanupFailed,
+	}, func(label string) {
+		if sa.metrics != nil {
+			sa.metrics.RecordCancellationCleanup(ctx, label)
+		}
+	})
 	if err != nil {
-		if sa.metrics != nil {
-			sa.metrics.RecordCancellationCleanup(ctx, cancellationCleanupOutcomeExecutionFailure)
-		}
-		return nil, fmt.Errorf("execute SSH cancellation cleanup: %w", err)
-	}
-	outcome := strings.TrimSpace(result.Stdout)
-	if result.ExitCode != 0 {
-		if sa.metrics != nil {
-			sa.metrics.RecordCancellationCleanup(ctx, cancellationCleanupOutcomeTerminationFailure)
-		}
-		return nil, temporal.NewNonRetryableApplicationError(
-			"remote command cancellation cleanup failed",
-			nonretryableErrorTypeSSHCleanupFailed,
-			fmt.Errorf("cleanup exited with status %d: %s", result.ExitCode, strings.TrimSpace(result.Stderr)),
-		)
-	}
-	if !sshexec.IsCleanupOutcome(outcome) {
-		if sa.metrics != nil {
-			sa.metrics.RecordCancellationCleanup(ctx, cancellationCleanupOutcomeExecutionFailure)
-		}
-		return nil, temporal.NewNonRetryableApplicationError(
-			"remote command cancellation cleanup returned an invalid outcome",
-			nonretryableErrorTypeSSHCleanupFailed,
-			fmt.Errorf("invalid cleanup outcome"),
-		)
-	}
-	if sa.metrics != nil {
-		sa.metrics.RecordCancellationCleanup(ctx, outcome)
+		return nil, err
 	}
 	return &cancelBashActivityResult{Outcome: outcome}, nil
 }

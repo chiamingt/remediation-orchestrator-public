@@ -88,7 +88,7 @@ type DatacenterNode struct {
 	DatacenterNodeID string                           `json:"datacenter_node_id" toml:"datacenter_node_id"`
 	ClusterID        string                           `json:"cluster_id" toml:"cluster_id"`
 	Hostname         string                           `json:"hostname" toml:"hostname"`
-	IP               netip.Addr                       `json:"ip" toml:"ip"`
+	IP               netip.Addr                       `json:"ip" toml:"ip" swaggertype:"string"`
 	UpdatedAt        time.Time                        `json:"updated_at" toml:"updated_at"`
 	Identifiers      map[string]*SystemNodeIdentifier `json:"identifiers" toml:"identifiers"`
 	Version          int                              `json:"version" toml:"version"`
@@ -604,6 +604,8 @@ type ListNodesWithFiltersArgs struct {
 	PageSize int
 	// Randomize determines whether to return nodes in random order instead of ordered by datacenter_node_id
 	Randomize bool
+	// SortByHostname orders nodes by hostname instead of datacenter_node_id. Randomize takes precedence.
+	SortByHostname bool
 }
 
 // SystemIdentifierFilter selects nodes by their identifier under one system,
@@ -637,6 +639,7 @@ func (n *Module) ListNodesWithFilters(ctx workflow.Context, args ListNodesWithFi
 		ExactDatacenterNodeIDsFilter: args.ExactDatacenterNodeIDsFilter,
 		SystemIdentifierFilter:       args.SystemIdentifierFilter,
 		Randomize:                    args.Randomize,
+		SortByHostname:               args.SortByHostname,
 	}).Get(ctx)
 	if err != nil {
 		return &ListNodesWithFiltersResult{}, err
@@ -692,6 +695,7 @@ func (n *Module) ListNodesWithFiltersCtx(ctx context.Context, args ListNodesWith
 		ExactDatacenterNodeIDsFilter: args.ExactDatacenterNodeIDsFilter,
 		SystemIdentifierFilter:       args.SystemIdentifierFilter,
 		Randomize:                    args.Randomize,
+		SortByHostname:               args.SortByHostname,
 	})
 	if err != nil {
 		return &ListNodesWithFiltersResult{}, err

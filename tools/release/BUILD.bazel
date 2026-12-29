@@ -12,4 +12,6 @@ py_test(
         "//:.github/workflows/release.yml",
         "//:.github/workflows/stable-release-tag.yml",
     ],
+    # release.py uses hashlib.file_digest, so pin 3.11 when another module's default is older.
+    python_version = "3.11",
 )
