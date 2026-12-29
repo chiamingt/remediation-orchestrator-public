@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -287,49 +288,46 @@ func TestStore_UpdateRun_DefaultsToDefaultTenant(t *testing.T) {
 	}
 }
 
-func TestUnicodeEscapeSequenceError(t *testing.T) {
-	ctx := context.Background()
-	pool := dbtest.NewMaestroTestDB(t)
-	mainStore, _, err := pgxstore.NewPGXStore(ctx, pool.Config().ConnString(), nil, slog.Default())
-	if err != nil {
-		t.Fatalf("Failed to create main store: %v", err)
+func TestSanitizeJSONBytes(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		{`{"plain":"text"}`, `{"plain":"text"}`},
+		{`["\\u0000","\\\\u0000"]`, `["\\u0000","\\\\u0000"]`},
+		{`["\\\u0000","\\\\\u0000"]`, `["\\[CTRL]","\\\\[CTRL]"]`},
+		{`"\u0000\\u0000\u0000"`, `"[CTRL]\\u0000[CTRL]"`},
+		{
+			`["\"\/\b\f\n\r\t\u0001\u001F\uD834\uDD1E",9007199254740993,"\u0000"]`,
+			`["\"\/\b\f\n\r\t\u0001\u001F\uD834\uDD1E",9007199254740993,"[CTRL]"]`,
+		},
+	} {
+		got, err := sanitizeJSONBytes([]byte(tc.input))
+		if err != nil {
+			t.Errorf("sanitizeJSONBytes(%s): %v", tc.input, err)
+			continue
+		}
+		if string(got) != tc.want {
+			t.Errorf("sanitizeJSONBytes(%s) = %s, want %s", tc.input, got, tc.want)
+		}
 	}
-	indexerStore := NewScriptStore(mainStore, pool)
+}
 
+func testBulkInsertNewEventsJSONB(t *testing.T, indexerStore *ScriptStore) {
+	ctx := t.Context()
 	run := &store.WorkflowRun{
-		WorkflowID:        "unicode-test-workflow",
-		RunID:             "unicode-test-run",
-		ScriptName:        "unicode-test.star",
-		ScriptSHA256:      "abcdef123456",
-		ExecutionMetadata: json.RawMessage(`{}`),
-		StartedAt:         time.Now(),
-		Status:            "COMPLETED",
-		IndexedByVersion:  indexer.IndexerVersion,
-		IndexingRetries:   0,
+		WorkflowID: "unicode-test-workflow", RunID: "run-1", ScriptName: "test.star",
+		ExecutionMetadata: []byte(`{}`), StartedAt: time.Now(), Status: "RUNNING",
 	}
-
-	err = insertTestWorkflowRun(ctx, indexerStore, run)
-	if err != nil {
+	if err := insertTestWorkflowRun(ctx, indexerStore, run); err != nil {
 		t.Fatalf("Failed to create workflow run: %v", err)
 	}
 
-	argsWithNulBytes := []any{
-		"normal_arg",
-		"arg_with_nul_byte\u0000here",
-		map[string]any{
-			"nested":      "value\u0000with\u0000nuls",
-			"more_nested": []string{"item1", "item2\u0000nul", "item3"},
-		},
-	}
-
-	kwargsWithNulBytes := map[string]any{
-		"normal_key":    "normal_value",
-		"problematic":   "string\u0000with\u0000nul\u0000bytes",
-		"another\u0000": "key_with_nul",
-	}
+	args := []any{`\u0000`, `\\u0000`, "雪\n\t\x01\x1f", map[string]any{
+		`key\u0000`: []any{`quoted "\u001F"`, `\\\u0000`},
+		"key\x01":   "another control",
+	}}
+	kwargs := map[string]any{"key\x00": "before\x00after\x00", `key\u0000`: `\u0000`}
 
 	events := []scriptworkflow.Event{
-		scriptworkflow.NewFunctionCallEvent("test_function", argsWithNulBytes, kwargsWithNulBytes, "test.star:10"),
+		scriptworkflow.NewFunctionCallEvent("test_function", args, kwargs, "test.star:10"),
 		scriptworkflow.NewFunctionReturnEvent("test_function", []any{"return\u0000value"}),
 		scriptworkflow.NewFunctionErrorEvent("error_function", "error\u0000message\u0000here"),
 		scriptworkflow.NewActivityStartEvent("test_activity", []any{"activity\u0000arg"}),
@@ -341,21 +339,49 @@ func TestUnicodeEscapeSequenceError(t *testing.T) {
 		event.SetSequenceID(i + 1)
 	}
 
-	err = indexerStore.BulkInsertNewEvents(ctx, run.ID, analysisLogForEvents(t, events))
+	if err := indexerStore.BulkInsertNewEvents(ctx, run.ID, analysisLogForEvents(t, events)); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := indexerStore.GetWorkflowEvents(ctx, run.WorkflowID, run.RunID)
 	if err != nil {
-		if strings.Contains(err.Error(), "Unicode escape sequence") ||
-			strings.Contains(err.Error(), "SQLSTATE 22P05") {
-			return
-		}
-		t.Fatalf("Expected Unicode escape sequence error, got: %v", err)
+		t.Fatal(err)
+	}
+	if len(stored) != len(events) {
+		t.Fatalf("stored %d events, want %d", len(stored), len(events))
+	}
+	if last := stored[len(stored)-1].SequenceID; last != len(events) {
+		t.Errorf("last sequence ID = %d, want %d", last, len(events))
+	}
+	var call scriptworkflow.FunctionCallEvent
+	if err = json.Unmarshal(stored[0].EventData, &call); err != nil {
+		t.Fatal(err)
+	}
+	wantKwargs := map[string]any{"key[CTRL]": "before[CTRL]after[CTRL]", `key\u0000`: `\u0000`}
+	if !reflect.DeepEqual(call.Details.Args, args) || !reflect.DeepEqual(call.Details.Kwargs, wantKwargs) {
+		t.Errorf("unexpected JSONB arguments: %s", stored[0].EventData)
 	}
 
-	maxSeq, err := indexerStore.GetMaxSequenceID(ctx, run.ID)
-	if err != nil {
-		t.Fatalf("Failed to get max sequence ID: %v", err)
+	// A key collision after a full COPY batch must roll back only the new rows.
+	for i := range bulkEventInsertBatchSize {
+		event := scriptworkflow.NewFunctionReturnEvent("test_function", []any{i})
+		event.SetSequenceID(len(events) + 1)
+		events = append(events, event)
 	}
-	if maxSeq != len(events) {
-		t.Errorf("Expected max sequence ID to be %d, got %d", len(events), maxSeq)
+	collision := scriptworkflow.NewActivityCompleteEvent("test_activity", map[string]any{
+		"nested": map[string]any{"key\x00": 1, "key[CTRL]": 2},
+	})
+	collision.SetSequenceID(len(events) + 1)
+	events = append(events, collision)
+	err = indexerStore.BulkInsertNewEvents(ctx, run.ID, analysisLogForEvents(t, events))
+	if err == nil || !strings.Contains(err.Error(), "duplicate object key") {
+		t.Fatalf("expected a key collision after NUL replacement, got %v", err)
+	}
+	after, err := indexerStore.GetWorkflowEvents(ctx, run.WorkflowID, run.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(after, stored) {
+		t.Fatalf("rollback changed committed events: got %d, want %d", len(after), len(stored))
 	}
 }
 

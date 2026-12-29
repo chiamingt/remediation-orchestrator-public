@@ -764,11 +764,16 @@ func TestEventInsertBatchBounds(t *testing.T) {
 func TestBulkInsertNewEvents(t *testing.T) {
 	ctx := context.Background()
 	pool := dbtest.NewMaestroTestDB(t)
-	mainStore, _, err := pgxstore.NewPGXStore(ctx, pool.Config().ConnString(), nil, slog.Default())
+	mainStore, closeStore, err := pgxstore.NewPGXStore(ctx, pool.Config().ConnString(), nil, slog.Default())
 	if err != nil {
 		t.Fatalf("Failed to create main store: %v", err)
 	}
+	t.Cleanup(closeStore)
 	indexerStore := NewScriptStore(mainStore, pool)
+
+	t.Run("jsonb", func(t *testing.T) {
+		testBulkInsertNewEventsJSONB(t, indexerStore)
+	})
 
 	// Create a test workflow
 	testWf := &store.WorkflowRun{

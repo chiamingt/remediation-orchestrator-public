@@ -4,11 +4,12 @@
 package scriptindexer
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
 	"maps"
-	"regexp"
 	"strings"
 	"time"
 
@@ -25,9 +26,6 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/wfutil"
 )
-
-// controlCharacterPattern matches Unicode escape sequences for control characters (\u0000 through \u001f)
-var controlCharacterPattern = regexp.MustCompile(`\\u00[01][0-9a-fA-F]`)
 
 func workflowRunToIndexerRun(run *store.WorkflowRun) *indexer.IndexerRun {
 	return &indexer.IndexerRun{
@@ -216,8 +214,10 @@ func (s *ScriptStore) BulkInsertNewEvents(ctx context.Context, workflowRunID int
 			return convertErr
 		}
 
-		// Sanitize JSON data to prevent PostgreSQL Unicode escape sequence errors
-		dbEvent.EventData = sanitizeJSONBytes(dbEvent.EventData)
+		dbEvent.EventData, convertErr = sanitizeJSONBytes(dbEvent.EventData)
+		if convertErr != nil {
+			return fmt.Errorf("event %d: %w", dbEvent.SequenceID, convertErr)
+		}
 
 		row := []any{
 			dbEvent.WorkflowRunID, dbEvent.SequenceID, dbEvent.EventType,
@@ -899,14 +899,26 @@ func (s *ScriptStore) GetWorkflowRuns(ctx context.Context, opts WorkflowRunsOpti
 	}, nil
 }
 
-// sanitizeJSONBytes replaces Unicode escape sequences for control characters that cause PostgreSQL errors
-func sanitizeJSONBytes(data []byte) []byte {
-	// Most event payloads need no replacement; avoid a regex allocation for them.
-	if !controlCharacterPattern.Match(data) {
-		return data
+// PostgreSQL jsonb cannot store NUL. Consume escaped backslashes in pairs so
+// literal text like `\\u0000` survives intact in both keys and values.
+var jsonNULReplacer = strings.NewReplacer(`\\`, `\\`, `\u0000`, "[CTRL]")
+
+func sanitizeJSONBytes(data []byte) ([]byte, error) {
+	if !bytes.Contains(data, []byte(`\u0000`)) {
+		return data, nil
 	}
-	// Replace all control character escape sequences (\u0000 through \u001f) with [CTRL]
-	return controlCharacterPattern.ReplaceAll(data, []byte(`[CTRL]`))
+	input := string(data)
+	clean := jsonNULReplacer.Replace(input)
+	if clean == input {
+		return data, nil
+	}
+	// jsonb silently keeps only the last value for duplicate object keys.
+	// Check the rewritten names before COPY, including equivalent JSON escapes.
+	result := []byte(clean)
+	if !jsontext.Value(result).IsValid() {
+		return nil, fmt.Errorf("invalid JSON or duplicate object key after NUL replacement")
+	}
+	return result, nil
 }
 
 // ModuleFunctionStats represents success rate statistics for a module function
