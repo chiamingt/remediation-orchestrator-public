@@ -45,7 +45,7 @@ func TestActivityRecidivismCountExpiresHosts(t *testing.T) {
 			if _, err := mod.activityRecidivism(ctx, recidivismInputArgs{Now: tc.at}); err != nil {
 				t.Fatal(err)
 			}
-			data := collectRecidivismMetrics(t, reader)
+			data := collectMetrics(t, reader)
 			assertRecidivousCounts(t, data, map[string]int64{"default": tc.want})
 			if tc.want == 2 {
 				failures := gaugePoints[int64](t, data, "maestro_recidivious_host_failures")
@@ -110,7 +110,7 @@ func TestActivityRecidivismCountMatchesHostnameMap(t *testing.T) {
 				if _, err := mod.activityRecidivism(ctx, recidivismInputArgs{Now: evaluation.at}); err != nil {
 					t.Fatal(err)
 				}
-				assertRecidivousCounts(t, collectRecidivismMetrics(t, reader), map[string]int64{"default": evaluation.want})
+				assertRecidivousCounts(t, collectMetrics(t, reader), map[string]int64{"default": evaluation.want})
 			}
 		})
 	}
@@ -122,7 +122,7 @@ func TestActivityRecidivismCountInitiallyEmpty(t *testing.T) {
 	if _, err := mod.activityRecidivism(ctx, recidivismInputArgs{Now: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	assertRecidivousCounts(t, collectRecidivismMetrics(t, reader), map[string]int64{"default": 0})
+	assertRecidivousCounts(t, collectMetrics(t, reader), map[string]int64{"default": 0})
 }
 
 func TestActivityRecidivismCountQueryFailurePreservesMetrics(t *testing.T) {
@@ -133,12 +133,12 @@ func TestActivityRecidivismCountQueryFailurePreservesMetrics(t *testing.T) {
 	if _, err := mod.activityRecidivism(ctx, recidivismInputArgs{Now: now}); err != nil {
 		t.Fatal(err)
 	}
-	before := assertRecidivousCounts(t, collectRecidivismMetrics(t, reader), map[string]int64{"default": 1})
+	before := assertRecidivousCounts(t, collectMetrics(t, reader), map[string]int64{"default": 1})
 	pool.Close()
 	if _, err := mod.activityRecidivism(ctx, recidivismInputArgs{Now: now.Add(49 * time.Hour)}); err == nil {
 		t.Fatal("expected history query error")
 	}
-	after := assertRecidivousCounts(t, collectRecidivismMetrics(t, reader), map[string]int64{"default": 1})
+	after := assertRecidivousCounts(t, collectMetrics(t, reader), map[string]int64{"default": 1})
 	if !reflect.DeepEqual(after, before) {
 		t.Errorf("failed query refreshed timestamps: got %v, want %v", after, before)
 	}
@@ -158,12 +158,12 @@ func TestActivityRecidivismCountDisabled(t *testing.T) {
 				}
 				want["default"] = 1
 			}
-			before := assertRecidivousCounts(t, collectRecidivismMetrics(t, reader), want)
+			before := assertRecidivousCounts(t, collectMetrics(t, reader), want)
 			mod.recidivismModule = nil
 			if _, err := mod.activityRecidivism(ctx, recidivismInputArgs{Now: now.Add(49 * time.Hour)}); err != nil {
 				t.Fatal(err)
 			}
-			after := assertRecidivousCounts(t, collectRecidivismMetrics(t, reader), want)
+			after := assertRecidivousCounts(t, collectMetrics(t, reader), want)
 			if !reflect.DeepEqual(after, before) {
 				t.Errorf("disabled module refreshed timestamps: got %v, want %v", after, before)
 			}
@@ -184,7 +184,7 @@ func TestActivityRecidivismCountSeparatesTenants(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	assertRecidivousCounts(t, collectRecidivismMetrics(t, reader), map[string]int64{"tenant-a": 1, "tenant-b": 0})
+	assertRecidivousCounts(t, collectMetrics(t, reader), map[string]int64{"tenant-a": 1, "tenant-b": 0})
 }
 
 func TestActivityRecidivismCountPublicationError(t *testing.T) {
@@ -206,16 +206,23 @@ func TestActivityRecidivismCountPublicationError(t *testing.T) {
 
 func newRecidivismCountTest(t *testing.T, config *recidivism.ModuleConfig) (*Module, *sdkmetric.ManualReader, *pgxpool.Pool) {
 	t.Helper()
-	pool := dbtest.NewMaestroTestDB(t)
-	logger := slogt.New(t)
-	historyModule, err := history.NewModule(&history.ModuleConfig{}, "", pool, worker.NewMockWorker(), logger)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mod, reader, pool := newInsightsMetricsTest(t)
 	if config == nil {
 		config = &recidivism.ModuleConfig{TimeWindow: "48h", RepeatFailures: 3, SameClassFailureThreshold: 2}
 	}
-	recidivismModule, err := recidivism.NewModule(config, historyModule, nil, nil, "test-datacenter", worker.NewMockWorker(), logger)
+	recidivismModule, err := recidivism.NewModule(config, mod.historyModule, nil, nil, "test-datacenter", worker.NewMockWorker(), mod.logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mod.recidivismModule = recidivismModule
+	return mod, reader, pool
+}
+
+func newInsightsMetricsTest(t *testing.T) (*Module, *sdkmetric.ManualReader, *pgxpool.Pool) {
+	t.Helper()
+	pool := dbtest.NewMaestroTestDB(t)
+	logger := slogt.New(t)
+	historyModule, err := history.NewModule(&history.ModuleConfig{}, "", pool, worker.NewMockWorker(), logger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,10 +234,9 @@ func newRecidivismCountTest(t *testing.T, config *recidivism.ModuleConfig) (*Mod
 		}
 	})
 	mod := &Module{
-		historyModule:    historyModule,
-		recidivismModule: recidivismModule,
-		metricsModule:    metrics.NewModule(worker.NewMockWorker(), provider, "test-datacenter", logger),
-		logger:           logger,
+		historyModule: historyModule,
+		metricsModule: metrics.NewModule(worker.NewMockWorker(), provider, "test-datacenter", logger),
+		logger:        logger,
 	}
 	mod.defineMetrics()
 	return mod, reader, pool
@@ -249,7 +255,7 @@ func recordRecidivismFailures(t *testing.T, mod *history.Module, ctx context.Con
 	}
 }
 
-func collectRecidivismMetrics(t *testing.T, reader *sdkmetric.ManualReader) metricdata.ResourceMetrics {
+func collectMetrics(t *testing.T, reader *sdkmetric.ManualReader) metricdata.ResourceMetrics {
 	t.Helper()
 	var data metricdata.ResourceMetrics
 	if err := reader.Collect(t.Context(), &data); err != nil {
