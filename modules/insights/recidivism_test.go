@@ -48,7 +48,7 @@ func TestActivityRecidivismCountExpiresHosts(t *testing.T) {
 			data := collectRecidivismMetrics(t, reader)
 			assertRecidivousCounts(t, data, map[string]int64{"default": tc.want})
 			if tc.want == 2 {
-				failures := recidivismGaugePoints[int64](t, data, "maestro_recidivious_host_failures")
+				failures := gaugePoints[int64](t, data, "maestro_recidivious_host_failures")
 				got := make(map[string]int64)
 				for _, point := range failures {
 					hostname, _ := point.Attributes.Value("hostname")
@@ -258,7 +258,7 @@ func collectRecidivismMetrics(t *testing.T, reader *sdkmetric.ManualReader) metr
 	return data
 }
 
-func recidivismGaugePoints[N int64 | float64](t *testing.T, data metricdata.ResourceMetrics, name string) []metricdata.DataPoint[N] {
+func gaugePoints[N int64 | float64](t *testing.T, data metricdata.ResourceMetrics, name string) []metricdata.DataPoint[N] {
 	t.Helper()
 	for _, scope := range data.ScopeMetrics {
 		for _, metric := range scope.Metrics {
@@ -276,8 +276,8 @@ func recidivismGaugePoints[N int64 | float64](t *testing.T, data metricdata.Reso
 
 func assertRecidivousCounts(t *testing.T, data metricdata.ResourceMetrics, want map[string]int64) map[string]float64 {
 	t.Helper()
-	counts := recidivismGaugePoints[int64](t, data, "maestro_recidivous_hosts")
-	updated := recidivismGaugePoints[float64](t, data, "maestro_recidivous_hosts_last_updated_timestamp")
+	counts := gaugePoints[int64](t, data, "maestro_recidivous_hosts")
+	updated := gaugePoints[float64](t, data, "maestro_recidivous_hosts_last_updated_timestamp")
 	if len(counts) != len(want) || len(updated) != len(want) {
 		t.Fatalf("count series = %d, timestamp series = %d, want %d each", len(counts), len(updated), len(want))
 	}

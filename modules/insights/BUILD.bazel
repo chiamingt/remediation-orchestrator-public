@@ -99,10 +99,13 @@ go_test(
     ],
     deps = [
         "//modules",
+        "//modules/command",
         "//modules/history",
         "//modules/metrics",
+        "//modules/noderegistry",
         "//modules/recidivism",
         "//modules/slurm",
+        "//modules/ssh",
         "//sdk/auth/authz",
         "//sdk/core",
         "//sdk/dbtest",

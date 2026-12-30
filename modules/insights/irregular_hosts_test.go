@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -21,9 +22,12 @@ import (
 	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/client"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/ssh"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/telemetry"
@@ -37,12 +41,16 @@ var _ client.Client = (*fakeIrregularHostsTemporalClient)(nil)
 
 type fakeIrregularHostsTemporalClient struct {
 	client.Client
-	requests  []*workflowservice.ListWorkflowExecutionsRequest
-	responses []*workflowservice.ListWorkflowExecutionsResponse
-	err       error
+	onListWorkflow func()
+	requests       []*workflowservice.ListWorkflowExecutionsRequest
+	responses      []*workflowservice.ListWorkflowExecutionsResponse
+	err            error
 }
 
 func (f *fakeIrregularHostsTemporalClient) ListWorkflow(_ context.Context, request *workflowservice.ListWorkflowExecutionsRequest) (*workflowservice.ListWorkflowExecutionsResponse, error) {
+	if f.onListWorkflow != nil {
+		f.onListWorkflow()
+	}
 	f.requests = append(f.requests, request)
 	if len(f.requests) > len(f.responses) {
 		if f.err != nil {
@@ -539,14 +547,28 @@ func TestInsights_SkipNoWorkflow(t *testing.T) {
 }
 
 func TestInsights_SkipNoWorkflowClearsMetricsWithoutSlurm(t *testing.T) {
+	testSkipNoWorkflowClearsMetrics(t, false)
+}
+
+func TestInsights_SkipNoWorkflowClearsMetricsWithSlurm(t *testing.T) {
+	testSkipNoWorkflowClearsMetrics(t, true)
+}
+
+func testSkipNoWorkflowClearsMetrics(t *testing.T, withSlurm bool) {
+	const (
+		quietCluster   = "cluster-a"
+		historyCluster = "cluster-h"
+		historyHost    = "missing-workflow-host"
+	)
 	logger := slogt.New(t)
-	historyModule, initErr := history.NewModule(&history.ModuleConfig{}, "", dbtest.NewMaestroTestDB(t), worker.NewMockWorker(), logger)
+	pool := dbtest.NewMaestroTestDB(t)
+	historyModule, initErr := history.NewModule(&history.ModuleConfig{}, "", pool, worker.NewMockWorker(), logger)
 	if initErr != nil {
 		t.Fatal(initErr)
 	}
 	if err := historyModule.Insert(t.Context(), &history.NodeHistory{
-		Hostname:   "missing-workflow-host",
-		ClusterID:  "test-cluster",
+		Hostname:   historyHost,
+		ClusterID:  historyCluster,
 		WorkflowID: "workflow-missing-host",
 		EventType:  history.ENTERED_BREAKFIX,
 		OccurredAt: time.Now().Add(-4 * time.Hour),
@@ -569,53 +591,135 @@ func TestInsights_SkipNoWorkflowClearsMetricsWithoutSlurm(t *testing.T) {
 	mod.defineMetrics()
 	temporalClient := &fakeIrregularHostsTemporalClient{responses: []*workflowservice.ListWorkflowExecutionsResponse{{}, {}, {}}}
 	ctx := temporalutil.WithClient(t.Context(), temporalClient)
-	collect := func(want int64) float64 {
+	collect := func() metricdata.ResourceMetrics {
 		t.Helper()
-		var collected metricdata.ResourceMetrics
-		if err := reader.Collect(ctx, &collected); err != nil {
+		var data metricdata.ResourceMetrics
+		if err := reader.Collect(ctx, &data); err != nil {
 			t.Fatal(err)
 		}
-		countFound, timestampFound := false, false
-		var timestamp float64
-		for _, scope := range collected.ScopeMetrics {
-			for _, metric := range scope.Metrics {
-				switch metric.Name {
-				case MetricIrregularHosts:
-					for _, point := range metric.Data.(metricdata.Gauge[int64]).DataPoints {
-						value, _ := point.Attributes.Value("irregularity")
-						if value.AsString() == IrregularityNoWorkflow {
-							if countFound || point.Value != want {
-								t.Fatalf("NO_WORKFLOW metric = %d (duplicate=%v), want %d", point.Value, countFound, want)
-							}
-							countFound = true
-						}
-					}
-				case MetricIrregularHosts + telemetry.TimestampMetricSuffix:
-					for _, point := range metric.Data.(metricdata.Gauge[float64]).DataPoints {
-						value, _ := point.Attributes.Value("irregularity")
-						if value.AsString() == IrregularityNoWorkflow {
-							timestampFound = true
-							timestamp = point.Value
-						}
-					}
-				}
+		return data
+	}
+	if withSlurm {
+		var err error
+		mod.slurmModule, err = slurm.NewModule(
+			&slurm.ModuleConfig{ClusterID: quietCluster, SyncInterval: "1m", BreakfixBatchSize: 1, ScontrolNodeTag: "slurm"},
+			worker.NewMockWorker(), nil, nil, nil, pool, historyModule, mod.metricsModule,
+			&command.Module{}, &noderegistry.Module{}, nil, &ssh.Module{},
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		insertNode := func(cluster, host string) {
+			t.Helper()
+			if _, err := pool.Exec(ctx, `INSERT INTO slurm_nodes (tenant_uuid, cluster_id, node_id, scontrol_state, reason)
+				VALUES ($1, $2, $3, '{IDLE}', '')`, tenant.DefaultTenantUUID, cluster, host); err != nil {
+				t.Fatal(err)
 			}
 		}
-		if !countFound || !timestampFound {
-			t.Fatalf("missing NO_WORKFLOW metric: count=%v timestamp=%v", countFound, timestampFound)
+		insertNode(quietCluster, "idle-host")
+		// History already knows this host, but it joins Slurm after the determination read.
+		inserted := false
+		mod.hostSummaries = &fakeInventoryModule{onHostSummaries: func() {
+			insertNode(historyCluster, historyHost)
+			inserted = true
+		}}
+		if _, err := mod.activityHostDetermination(ctx, hostDeterminationInputArgs{}); err != nil {
+			t.Fatal(err)
 		}
-		return timestamp
+		if !inserted {
+			t.Fatal("history host did not join Slurm during HostSummaries")
+		}
+		data := collect()
+		for _, name := range []string{MetricDeterminationHosts, MetricDeterminationOfflineDuration} {
+			clusters := map[string]bool{}
+			healthy := map[string]int64{}
+			for _, point := range gaugePoints[int64](t, data, name) {
+				cluster, _ := point.Attributes.Value("cluster_id")
+				clusters[cluster.AsString()] = true
+				d, _ := point.Attributes.Value("determination")
+				sub, _ := point.Attributes.Value("subdetermination")
+				if cluster.AsString() == quietCluster && d.AsString() == DeterminationHealthy {
+					healthy[sub.AsString()] = point.Value
+				}
+			}
+			if len(clusters) != 1 || !clusters[quietCluster] {
+				t.Errorf("%s clusters = %v, want only %s", name, clusters, quietCluster)
+			}
+			if value, ok := healthy["UTILIZED"]; !ok || value != 0 {
+				t.Errorf("%s HEALTHY/UTILIZED = %d (present=%v), want zero", name, value, ok)
+			}
+			if name == MetricDeterminationHosts && healthy["UNUTILIZED"] != 1 {
+				t.Errorf("%s HEALTHY/UNUTILIZED = %d, want 1", name, healthy["UNUTILIZED"])
+			}
+		}
+	}
+
+	checkNoWorkflow := func(wantHistory int64) map[string]float64 {
+		t.Helper()
+		data := collect()
+		want := map[string]int64{historyCluster: wantHistory}
+		if withSlurm {
+			want[quietCluster] = 0
+		}
+		counts := map[string]int64{}
+		for _, point := range gaugePoints[int64](t, data, MetricIrregularHosts) {
+			category, _ := point.Attributes.Value("irregularity")
+			if category.AsString() == IrregularityNoWorkflow {
+				cluster, _ := point.Attributes.Value("cluster_id")
+				if _, duplicate := counts[cluster.AsString()]; duplicate {
+					t.Errorf("duplicate NO_WORKFLOW count for %s", cluster.AsString())
+				}
+				counts[cluster.AsString()] = point.Value
+			}
+		}
+		if !maps.Equal(counts, want) {
+			t.Errorf("NO_WORKFLOW counts = %v, want %v", counts, want)
+		}
+		timestamps := map[string]float64{}
+		for _, point := range gaugePoints[float64](t, data, MetricIrregularHosts+telemetry.TimestampMetricSuffix) {
+			category, _ := point.Attributes.Value("irregularity")
+			if category.AsString() == IrregularityNoWorkflow {
+				cluster, _ := point.Attributes.Value("cluster_id")
+				if _, ok := want[cluster.AsString()]; !ok {
+					t.Errorf("unexpected NO_WORKFLOW timestamp for %s", cluster.AsString())
+				}
+				timestamps[cluster.AsString()] = point.Value
+			}
+		}
+		for cluster := range want {
+			if timestamps[cluster] <= 0 {
+				t.Errorf("missing NO_WORKFLOW timestamp for %s", cluster)
+			}
+		}
+		return timestamps
 	}
 	if _, err := mod.activityIrregularHosts(ctx, irregularHostsInputArgs{}); err != nil {
 		t.Fatal(err)
 	}
-	previousTimestamp := collect(1)
+	before := checkNoWorkflow(1)
 	mod.cfg.SkipNoWorkflow = true
+	if withSlurm {
+		// Remove only the suppressed host after both clusters have been read.
+		temporalClient.onListWorkflow = func() {
+			result, err := pool.Exec(ctx, `DELETE FROM slurm_nodes WHERE tenant_uuid = $1 AND cluster_id = $2 AND node_id = $3`,
+				tenant.DefaultTenantUUID, historyCluster, historyHost)
+			if err != nil || result.RowsAffected() != 1 {
+				t.Fatalf("delete history host: affected %d rows, err = %v", result.RowsAffected(), err)
+			}
+			temporalClient.onListWorkflow = nil
+		}
+	}
 	if _, err := mod.activityIrregularHosts(ctx, irregularHostsInputArgs{}); err != nil {
 		t.Fatal(err)
 	}
-	if timestamp := collect(0); timestamp <= previousTimestamp {
-		t.Errorf("calculation timestamp = %v, want greater than %v", timestamp, previousTimestamp)
+	if temporalClient.onListWorkflow != nil {
+		t.Fatal("history host did not leave Slurm during ListWorkflow")
+	}
+	after := checkNoWorkflow(0)
+	for cluster, timestamp := range before {
+		if after[cluster] <= timestamp {
+			t.Errorf("%s NO_WORKFLOW timestamp = %v, want greater than %v", cluster, after[cluster], timestamp)
+		}
 	}
 	hosts, err := mod.IrregularHosts(ctx)
 	if err != nil {

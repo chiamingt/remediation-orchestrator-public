@@ -15,7 +15,9 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
-type fakeInventoryModule struct{}
+type fakeInventoryModule struct {
+	onHostSummaries func()
+}
 
 func (*fakeInventoryModule) Doc() string { return "" }
 
@@ -23,7 +25,10 @@ func (*fakeInventoryModule) ToStarDict(*scriptrt.Session, *slog.Logger) scriptrt
 	return nil
 }
 
-func (*fakeInventoryModule) HostSummaries(context.Context) ([]hostinventory.HostSummary, error) {
+func (f *fakeInventoryModule) HostSummaries(context.Context) ([]hostinventory.HostSummary, error) {
+	if f.onHostSummaries != nil {
+		f.onHostSummaries()
+	}
 	return nil, nil
 }
 

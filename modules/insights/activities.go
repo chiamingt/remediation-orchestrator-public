@@ -55,9 +55,18 @@ const (
 
 // activityHostDetermination calculates host determination for all hosts known to Slurm and produces metrics.
 func (mod *Module) activityHostDetermination(ctx context.Context, _ hostDeterminationInputArgs) (*hostDeterminationOutputArgs, error) {
-	determinations, err := mod.HostDetermination(ctx)
+	determinations, slurmNodes, err := mod.collectHostDeterminations(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to determine hosts: %w", err)
+	}
+
+	clusterIDs := slurmClusterIDs(slurmNodes)
+	if mod.slurmModule == nil {
+		for _, d := range determinations {
+			if d.ClusterID != "" && !slices.Contains(clusterIDs, d.ClusterID) {
+				clusterIDs = append(clusterIDs, d.ClusterID)
+			}
+		}
 	}
 
 	for _, d := range determinations {
@@ -76,21 +85,6 @@ func (mod *Module) activityHostDetermination(ctx context.Context, _ hostDetermin
 			"slurm_state", strings.Join(d.State, ","),
 			"reason", d.Reason,
 		)
-	}
-
-	clusterIDs := []string{}
-	if mod.slurmModule != nil {
-		clusterIDs, err = mod.getKnownClusterIDs(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get known cluster IDs: %w", err)
-		}
-	} else {
-		// for slurmless clusters, we need to get the cluster IDs from the determinations
-		for _, d := range determinations {
-			if d.ClusterID != "" && !slices.Contains(clusterIDs, d.ClusterID) {
-				clusterIDs = append(clusterIDs, d.ClusterID)
-			}
-		}
 	}
 
 	// Sum up on a per cluster and determination basis
@@ -454,19 +448,13 @@ type (
 
 // activityIrregularHosts produces metrics for all irregular hosts
 func (mod *Module) activityIrregularHosts(ctx context.Context, _ irregularHostsInputArgs) (*irregularHostsOutputArgs, error) {
-	irregularHosts, err := mod.collectIrregularHosts(ctx)
+	irregularHosts, slurmNodes, err := mod.collectIrregularHosts(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to produce irregular hosts: %w", err)
 	}
 
-	clusterIDs := []string{}
-	if mod.slurmModule != nil {
-		clusterIDs, err = mod.getKnownClusterIDs(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get known cluster IDs: %w", err)
-		}
-	} else {
-		// for slurmless clusters, we need to get the cluster IDs from the irregularities
+	clusterIDs := slurmClusterIDs(slurmNodes)
+	if mod.slurmModule == nil {
 		for _, d := range irregularHosts {
 			if d.ClusterID != "" && !slices.Contains(clusterIDs, d.ClusterID) {
 				clusterIDs = append(clusterIDs, d.ClusterID)
@@ -516,12 +504,10 @@ func (mod *Module) activityIrregularHosts(ctx context.Context, _ irregularHostsI
 	return &irregularHostsOutputArgs{}, nil
 }
 
-// getKnownClusterIDs returns all the cluster IDs known to Slurm.
-func (mod *Module) getKnownClusterIDs(ctx context.Context) (clusterIDs []string, err error) {
-	slurmData, err := mod.getSlurmNodeData(ctx)
-	if err != nil {
-		return nil, err
-	}
+// slurmClusterIDs derives metric labels from the input to classification.
+// Results can include history-only hosts or omit quiet clusters.
+func slurmClusterIDs(slurmData []*slurm.Node) []string {
+	var clusterIDs []string
 	found := map[string]bool{}
 	for _, node := range slurmData {
 		if !found[node.ClusterID] {
@@ -529,7 +515,7 @@ func (mod *Module) getKnownClusterIDs(ctx context.Context) (clusterIDs []string,
 			clusterIDs = append(clusterIDs, node.ClusterID)
 		}
 	}
-	return clusterIDs, nil
+	return clusterIDs
 }
 
 type isRecidivistInputArgs struct {

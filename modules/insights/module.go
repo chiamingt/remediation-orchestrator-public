@@ -113,9 +113,14 @@ func (mod *Module) ToStarDict(s *scriptrt.Session, logger *slog.Logger) scriptrt
 
 // HostDetermination calculates host determination for all hosts visible in the data center.
 func (mod *Module) HostDetermination(ctx context.Context) ([]*HostDetermination, error) {
+	determinations, _, err := mod.collectHostDeterminations(ctx)
+	return determinations, err
+}
+
+func (mod *Module) collectHostDeterminations(ctx context.Context) ([]*HostDetermination, []*slurm.Node, error) {
 	brokenNodes, err := mod.historyModule.BrokenNodes(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get broken node history: %w", err)
+		return nil, nil, fmt.Errorf("failed to get broken node history: %w", err)
 	}
 	return mod.hostDeterminationFrom(ctx, brokenNodes)
 }
@@ -123,42 +128,42 @@ func (mod *Module) HostDetermination(ctx context.Context) ([]*HostDetermination,
 // hostDeterminationFrom computes host determination using pre-fetched broken
 // node history, avoiding a redundant BrokenNodes query when the caller already
 // holds the result.
-func (mod *Module) hostDeterminationFrom(ctx context.Context, brokenNodes map[int][]*history.NodeHistory) ([]*HostDetermination, error) {
+func (mod *Module) hostDeterminationFrom(ctx context.Context, brokenNodes map[int][]*history.NodeHistory) ([]*HostDetermination, []*slurm.Node, error) {
 	var err error
 	var slurmNodeData []*slurm.Node
 	if mod.slurmModule != nil {
 		slurmNodeData, err = mod.getSlurmNodeData(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("failed to get Slurm node data: %w", err)
+			return nil, nil, fmt.Errorf("failed to get Slurm node data: %w", err)
 		}
 	}
 	var hostSummaries []hostinventory.HostSummary
 	if mod.hostSummaries != nil {
 		hostSummaries, err = mod.hostSummaries.HostSummaries(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("failed to get host summaries: %w", err)
+			return nil, nil, fmt.Errorf("failed to get host summaries: %w", err)
 		}
 	}
-	return mod.determineAllHosts(ctx, slurmNodeData, hostSummaries, brokenNodes), nil
+	return mod.determineAllHosts(ctx, slurmNodeData, hostSummaries, brokenNodes), slurmNodeData, nil
 }
 
 // IrregularHosts identifies all hosts in the data center with irregularities.
 func (mod *Module) IrregularHosts(ctx context.Context) (irregularities []*IrregularHost, err error) {
-	irregularities, err = mod.collectIrregularHosts(ctx)
+	irregularities, _, err = mod.collectIrregularHosts(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return mod.filterIrregularHosts(irregularities), nil
 }
 
-func (mod *Module) collectIrregularHosts(ctx context.Context) (irregularities []*IrregularHost, err error) {
+func (mod *Module) collectIrregularHosts(ctx context.Context) ([]*IrregularHost, []*slurm.Node, error) {
 	slurmNodeData, err := mod.getSlurmNodeData(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get Slurm node data: %w", err)
+		return nil, nil, fmt.Errorf("failed to get Slurm node data: %w", err)
 	}
 	recentBreakfixes, err := mod.historyModule.RecentBreakfixes(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get broken node history: %w", err)
+		return nil, nil, fmt.Errorf("failed to get broken node history: %w", err)
 	}
 	var drainedNodes map[string]bool
 	if mod.slurmModule != nil {
@@ -172,8 +177,8 @@ func (mod *Module) collectIrregularHosts(ctx context.Context) (irregularities []
 			}
 		}
 	}
-	irregularities = mod.checkAllHostsForIrregularities(ctx, slurmNodeData, recentBreakfixes, drainedNodes)
-	return irregularities, nil
+	irregularities := mod.checkAllHostsForIrregularities(ctx, slurmNodeData, recentBreakfixes, drainedNodes)
+	return irregularities, slurmNodeData, nil
 }
 
 func (mod *Module) RecidivousHosts(ctx context.Context) (recidivists []*RecidivousHost, err error) {

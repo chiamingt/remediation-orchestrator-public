@@ -234,7 +234,7 @@ func (mod *Module) uiOperatorDashboard(w http.ResponseWriter, r *http.Request) {
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() error {
 		var err error
-		determinations, err = mod.hostDeterminationFrom(gctx, brokenNodes)
+		determinations, _, err = mod.hostDeterminationFrom(gctx, brokenNodes)
 		return err
 	})
 	g.Go(func() error {
